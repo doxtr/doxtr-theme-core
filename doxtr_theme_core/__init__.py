@@ -1,0 +1,230 @@
+"""Universal theme core for Doxtr (palettes, color DSL, dark mode, fonts, stylebox, brand orchestration)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from .assets import (
+    ASSETS_DIR,
+    DEFAULT_ICON_NAME,
+    DEFAULT_SMALL_ICON_NAME,
+    get_core_asset,
+    get_core_assets_dir,
+    get_default_icon_path,
+)
+from .colors import (
+    DOXTR_SEMANTIC_PALETTE,
+    DOXTR_SEMANTIC_PALETTE_DARK_DEFAULTS,
+    _RE_SAFE_NAME,
+    _adapt_colors_in_dict,
+    _compute_adaptation_compression,
+    _custom_color_operations,
+    _get_contrast_ratio,
+    _get_luminance,
+    _get_luminance_from_floats,
+    _hex_to_rgb,
+    _normalize_hex_with_alpha,
+    _split_hex_opacity,
+    adapt_color_to_page,
+    compute_dark_palette,
+    deep_update,
+    enforce_pygments_css_wcag,
+    enforce_pygments_latex_wcag,
+    ensure_palette_wcag,
+    generate_css_tokens,
+    get_contrast_ratio,
+    get_highest_contrast_color,
+    get_safe_filename,
+    hex_dark_invert,
+    hex_to_cmyk_string,
+    hex_to_rgb,
+    hex_to_rgb_floats,
+    register_color_operation,
+    resolve_all_colors,
+    resolve_color,
+    to_bool,
+)
+from .dark_file_swap import (
+    DARK_FILE_SWAP_DIRECTIVES_DEFAULT,
+    DARK_FILE_SWAP_EXTENSIONS_DEFAULT,
+    register_dark_swap_directive,
+    swap_dark_includes,
+    swap_dark_sources,
+)
+from .darkmode import (
+    get_dark_mode_context,
+    get_dark_palette,
+    is_dark_mode_active,
+    mark_image_dark_ready,
+    sync_color_scheme,
+)
+from .directives import (
+    StyleBoxConfluencePostTransform,
+    StyleBoxDirective,
+    StyleBoxHtmlPostTransform,
+)
+from .fonts import (
+    VALID_FONT_KEYS,
+    auto_discover_fonts,
+    collect_font_files,
+    generate_css_font_faces,
+    generate_font_features,
+    get_registered_fonts,
+    inject_font_features,
+    process_user_font_config,
+    register_font_discoverer,
+    register_font_families,
+    register_font_family,
+    register_font_renderer,
+    validate_font_files,
+)
+from .guidance import CORE_AI_STYLE_GUIDANCE, format_brand_guidance, get_ai_style_guidance
+from .orchestrator import (
+    apply_brand_to_config,
+    get_active_theme,
+    get_brand_theme,
+    list_brand_themes,
+    register_brand_theme,
+    register_renderer,
+    setup_brand_theme,
+)
+from .spec import (
+    DEFAULT_CORE_THEME_SPEC,
+    BrandConfig,
+    ColorPalette,
+    FontSpec,
+    RendererRegistration,
+    ThemeRegistry,
+    ThemeSpec,
+)
+
+__version__ = "0.1.0"
+
+__all__ = [
+    "__version__",
+    "ASSETS_DIR",
+    "DEFAULT_ICON_NAME",
+    "DEFAULT_SMALL_ICON_NAME",
+    "get_core_assets_dir",
+    "get_core_asset",
+    "get_default_icon_path",
+    "BrandConfig",
+    "ColorPalette",
+    "DEFAULT_CORE_THEME_SPEC",
+    "FontSpec",
+    "RendererRegistration",
+    "ThemeRegistry",
+    "ThemeSpec",
+    "DOXTR_SEMANTIC_PALETTE",
+    "DOXTR_SEMANTIC_PALETTE_DARK_DEFAULTS",
+    "compute_dark_palette",
+    "ensure_palette_wcag",
+    "enforce_pygments_css_wcag",
+    "enforce_pygments_latex_wcag",
+    "generate_css_tokens",
+    "resolve_color",
+    "resolve_all_colors",
+    "register_color_operation",
+    "get_contrast_ratio",
+    "get_highest_contrast_color",
+    "hex_dark_invert",
+    "hex_to_rgb",
+    "hex_to_rgb_floats",
+    "hex_to_cmyk_string",
+    "adapt_color_to_page",
+    "deep_update",
+    "to_bool",
+    "get_safe_filename",
+    "is_dark_mode_active",
+    "get_dark_palette",
+    "get_dark_mode_context",
+    "mark_image_dark_ready",
+    "sync_color_scheme",
+    "register_dark_swap_directive",
+    "swap_dark_sources",
+    "swap_dark_includes",
+    "DARK_FILE_SWAP_DIRECTIVES_DEFAULT",
+    "DARK_FILE_SWAP_EXTENSIONS_DEFAULT",
+    "register_font_family",
+    "register_font_families",
+    "get_registered_fonts",
+    "register_font_renderer",
+    "register_font_discoverer",
+    "generate_css_font_faces",
+    "generate_font_features",
+    "inject_font_features",
+    "process_user_font_config",
+    "auto_discover_fonts",
+    "collect_font_files",
+    "validate_font_files",
+    "VALID_FONT_KEYS",
+    "StyleBoxDirective",
+    "StyleBoxHtmlPostTransform",
+    "StyleBoxConfluencePostTransform",
+    "CORE_AI_STYLE_GUIDANCE",
+    "format_brand_guidance",
+    "get_ai_style_guidance",
+    "register_brand_theme",
+    "get_brand_theme",
+    "list_brand_themes",
+    "get_active_theme",
+    "register_renderer",
+    "setup_brand_theme",
+    "add_config_value_if_missing",
+    "setup",
+]
+
+
+def add_config_value_if_missing(
+    app: Any, name: str, default: Any, rebuild: str = "env"
+) -> None:
+    """Register a Sphinx config value only if not already registered."""
+    values = getattr(getattr(app, "config", None), "values", None)
+    if isinstance(values, dict) and name in values:
+        return
+    try:
+        app.add_config_value(name, default, rebuild)
+    except Exception:
+        pass
+
+
+def setup(app: Any) -> dict[str, Any]:
+    """Sphinx extension entry point for ``doxtr_theme_core``."""
+    app.add_directive("stylebox", StyleBoxDirective)
+    app.add_post_transform(StyleBoxHtmlPostTransform)
+    app.add_post_transform(StyleBoxConfluencePostTransform)
+
+    add_config_value_if_missing(app, "doxtr_color_scheme", "auto", "env")
+    add_config_value_if_missing(app, "doxtr_dark_mode", False, "env")
+    add_config_value_if_missing(app, "doxtr_dark_mode_strategy", "auto", "env")
+    add_config_value_if_missing(app, "doxtr_dark_mode_strategy_resolved", "invert", "env")
+    add_config_value_if_missing(app, "doxtr_dark_text_color", None, "env")
+    add_config_value_if_missing(app, "doxtr_semantic_palette", {}, "env")
+    add_config_value_if_missing(app, "doxtr_dark_semantic_palette", {}, "env")
+    add_config_value_if_missing(app, "doxtr_resolved_semantic_palette", {}, "env")
+    add_config_value_if_missing(app, "doxtr_theme_brand", None, "env")
+    add_config_value_if_missing(app, "doxtr_active_brand", None, "env")
+    add_config_value_if_missing(app, "doxtr_theme_spec", None, "env")
+    add_config_value_if_missing(app, "doxtr_html_renderer", None, "env")
+    add_config_value_if_missing(app, "doxtr_pdf_renderer", None, "env")
+    add_config_value_if_missing(app, "doxtr_autoload_renderers", True, "env")
+    add_config_value_if_missing(app, "doxtr_branding", {}, "env")
+    add_config_value_if_missing(app, "doxtr_fonts", {}, "env")
+    add_config_value_if_missing(app, "doxtr_theme_defaults", {}, "env")
+    add_config_value_if_missing(app, "doxtr_enable_dark_file_swap", True, "env")
+    add_config_value_if_missing(app, "doxtr_dark_file_swap_directives", {}, "env")
+    add_config_value_if_missing(app, "doxtr_dark_file_swap_extensions", None, "env")
+    add_config_value_if_missing(app, "doxtr_dark_file_swap_extra_extensions", [], "env")
+    add_config_value_if_missing(app, "doxtr_dark_file_swap_exclude", [], "env")
+    add_config_value_if_missing(app, "doxtr_image_exclude_patterns", [], "env")
+    add_config_value_if_missing(app, "doxtr_wcag_level", 4.5, "env")
+    add_config_value_if_missing(app, "doxtr_pygments_wcag_level", None, "env")
+    add_config_value_if_missing(app, "doxtr_wcag_color_debug", False, "env")
+
+    app.connect("config-inited", apply_brand_to_config, priority=800)
+
+    return {
+        "version": __version__,
+        "parallel_read_safe": True,
+        "parallel_write_safe": True,
+    }
