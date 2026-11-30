@@ -249,3 +249,77 @@ def test_core_shared_icons_available() -> None:
     assert small_icon.is_file()
 
     assert get_core_asset("doxtr_icon_small.png") == small_icon.resolve()
+
+
+def test_epub_renderer_orchestration_and_config(monkeypatch, tmp_path: Path) -> None:
+    import sys
+    from types import ModuleType
+
+    brand = ThemeSpec(
+        name="demo_epub",
+        light=ColorPalette(primary="#442266", page="#FFFFFF"),
+        dark=ColorPalette(primary="#D8B4FE", page="#111015"),
+    )
+    register_brand_theme(brand)
+    register_renderer("epub", "demo_epub", "doxtr_epub_theme_demo_epub", html_theme_name="doxtr_epub_demo")
+
+    core_html_mod = ModuleType("doxtr_html_theme_core")
+    core_html_mod.setup = lambda app: {"version": "0.1"}  # type: ignore[attr-defined]
+    core_pdf_mod = ModuleType("doxtr_pdf_theme_core")
+    core_pdf_mod.setup = lambda app: {"version": "0.1"}  # type: ignore[attr-defined]
+    core_epub_mod = ModuleType("doxtr_epub_theme_core")
+    core_epub_mod.setup = lambda app: {"version": "0.1"}  # type: ignore[attr-defined]
+    brand_epub_mod = ModuleType("doxtr_epub_theme_demo_epub")
+    brand_epub_mod.setup = lambda app: {"version": "0.1"}  # type: ignore[attr-defined]
+    user_epub_mod = ModuleType("doxtr_epub_theme_user")
+    user_epub_mod.setup = lambda app: {"version": "0.1"}  # type: ignore[attr-defined]
+    brand_mod = ModuleType("doxtr_theme_demo_epub")
+    brand_mod.setup = lambda app: setup_brand_theme(app, "demo_epub")  # type: ignore[attr-defined]
+
+    monkeypatch.setitem(sys.modules, "doxtr_html_theme_core", core_html_mod)
+    monkeypatch.setitem(sys.modules, "doxtr_pdf_theme_core", core_pdf_mod)
+    monkeypatch.setitem(sys.modules, "doxtr_epub_theme_core", core_epub_mod)
+    monkeypatch.setitem(sys.modules, "doxtr_epub_theme_demo_epub", brand_epub_mod)
+    monkeypatch.setitem(sys.modules, "doxtr_epub_theme_user", user_epub_mod)
+    monkeypatch.setitem(sys.modules, "doxtr_theme_demo_epub", brand_mod)
+
+    # 1) Auto-loads brand EPUB renderer & sets epub_theme when default ('epub')
+    src1 = tmp_path / "src_epub1"
+    src1.mkdir()
+    (src1 / "conf.py").write_text(
+        "project = 'E1'\nextensions = ['doxtr_theme_demo_epub']\nhtml_theme = 'basic'\n",
+        encoding="utf-8",
+    )
+    (src1 / "index.rst").write_text("E1\n==\n", encoding="utf-8")
+    app1 = Sphinx(str(src1), str(src1), str(tmp_path / "out_epub1"), str(tmp_path / "dt_epub1"), buildername="html")
+    assert "doxtr_epub_renderer" in app1.config.values
+    assert "doxtr_epub_theme_demo_epub" in app1.extensions
+    assert app1.config.epub_theme == "doxtr_epub_demo"
+
+    # 2) Explicit user EPUB theme + renderer override preserves user's epub_theme
+    src2 = tmp_path / "src_epub2"
+    src2.mkdir()
+    (src2 / "conf.py").write_text(
+        "project = 'E2'\nextensions = ['doxtr_theme_demo_epub', 'doxtr_epub_theme_user']\n"
+        "html_theme = 'basic'\nepub_theme = 'my_custom_epub'\n",
+        encoding="utf-8",
+    )
+    (src2 / "index.rst").write_text("E2\n==\n", encoding="utf-8")
+    app2 = Sphinx(str(src2), str(src2), str(tmp_path / "out_epub2"), str(tmp_path / "dt_epub2"), buildername="html")
+    res2 = setup_brand_theme(app2, "demo_epub")
+    assert res2["epub_renderer"] == "doxtr_epub_theme_user"
+    assert app2.config.epub_theme == "my_custom_epub"
+
+    # 3) doxtr_epub_renderer = "none" disables EPUB renderer loading
+    src3 = tmp_path / "src_epub3"
+    src3.mkdir()
+    (src3 / "conf.py").write_text(
+        "project = 'E3'\nextensions = ['doxtr_theme_demo_epub']\n"
+        "html_theme = 'basic'\ndoxtr_epub_renderer = 'none'\n",
+        encoding="utf-8",
+    )
+    (src3 / "index.rst").write_text("E3\n==\n", encoding="utf-8")
+    app3 = Sphinx(str(src3), str(src3), str(tmp_path / "out_epub3"), str(tmp_path / "dt_epub3"), buildername="html")
+    res3 = setup_brand_theme(app3, "demo_epub")
+    assert res3["epub_renderer"] is None
+    assert "doxtr_epub_theme_demo_epub" not in app3.extensions

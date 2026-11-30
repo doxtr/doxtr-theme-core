@@ -98,7 +98,7 @@ from .spec import (
     ThemeSpec,
 )
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "__version__",
@@ -207,6 +207,7 @@ def setup(app: Any) -> dict[str, Any]:
     add_config_value_if_missing(app, "doxtr_theme_spec", None, "env")
     add_config_value_if_missing(app, "doxtr_html_renderer", None, "env")
     add_config_value_if_missing(app, "doxtr_pdf_renderer", None, "env")
+    add_config_value_if_missing(app, "doxtr_epub_renderer", None, "env")
     add_config_value_if_missing(app, "doxtr_autoload_renderers", True, "env")
     add_config_value_if_missing(app, "doxtr_branding", {}, "env")
     add_config_value_if_missing(app, "doxtr_fonts", {}, "env")

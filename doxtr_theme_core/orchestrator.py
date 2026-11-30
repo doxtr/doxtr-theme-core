@@ -20,6 +20,7 @@ _REGISTRY = ThemeRegistry()
 _REGISTRY.register_brand(DEFAULT_CORE_THEME_SPEC)
 _REGISTRY.register_renderer("html", "core", "doxtr_html_theme_core", html_theme_name="doxtr_core")
 _REGISTRY.register_renderer("pdf", "core", "doxtr_pdf_theme_core")
+_REGISTRY.register_renderer("epub", "core", "doxtr_epub_theme_core", html_theme_name="doxtr_epub_core")
 
 # Per-config brand requested via setup_brand_theme() during conf.py extension loading.
 _CONFIG_BRANDS: weakref.WeakKeyDictionary[Any, str] = weakref.WeakKeyDictionary()
@@ -188,6 +189,10 @@ def setup_brand_theme(app: Any, brand_name: str) -> dict[str, Any]:
         "doxtr_pdf_renderer",
         getattr(app.config, "doxtr_pdf_renderer", None),
     )
+    epub_override = raw_cfg.get(
+        "doxtr_epub_renderer",
+        getattr(app.config, "doxtr_epub_renderer", None),
+    )
 
     loaded_html = _resolve_renderer_for_brand(
         app,
@@ -205,10 +210,18 @@ def setup_brand_theme(app: Any, brand_name: str) -> dict[str, Any]:
         autoload=bool(autoload),
         declared_extensions=declared_exts,
     )
+    loaded_epub = _resolve_renderer_for_brand(
+        app,
+        "epub",
+        brand_name,
+        custom_ext=epub_override,
+        autoload=bool(autoload),
+        declared_extensions=declared_exts,
+    )
 
-    # Also auto-load any other registered target formats (e.g. epub / swift in future)
+    # Also auto-load any other registered target formats (e.g. swift in future)
     for fmt, reg_brand in list(_REGISTRY._renderers):
-        if fmt in {"html", "pdf"}:
+        if fmt in {"html", "pdf", "epub"}:
             continue
         if reg_brand in {brand_name, "core"}:
             _resolve_renderer_for_brand(
@@ -223,6 +236,7 @@ def setup_brand_theme(app: Any, brand_name: str) -> dict[str, Any]:
         "brand": brand_name,
         "html_renderer": loaded_html,
         "pdf_renderer": loaded_pdf,
+        "epub_renderer": loaded_epub,
     }
 
 
@@ -317,3 +331,28 @@ def apply_brand_to_config(app: Any, config: Any) -> None:
                 chosen_reg = core_reg
             if chosen_reg and chosen_reg.html_theme_name:
                 config.html_theme = chosen_reg.html_theme_name
+
+    # 4. Default EPUB theme only if user hasn't picked a custom/user theme and one was registered
+    current_epub = getattr(config, "epub_theme", None)
+    if current_epub in {None, "", "epub"}:
+        loaded_exts = getattr(app, "extensions", {}) or {}
+        autoload = bool(getattr(config, "doxtr_autoload_renderers", True))
+        custom_epub_loaded = any(
+            ext.startswith("doxtr_epub_theme_")
+            and ext not in {"doxtr_epub_theme_core", f"doxtr_epub_theme_{spec.name}"}
+            for ext in loaded_exts
+        )
+        if not custom_epub_loaded:
+            brand_reg = _REGISTRY.get_renderer("epub", spec.name)
+            core_reg = _REGISTRY.get_renderer("epub", "core")
+            chosen_reg = None
+            if brand_reg and brand_reg.extension_name in loaded_exts:
+                chosen_reg = brand_reg
+            elif core_reg and core_reg.extension_name in loaded_exts:
+                chosen_reg = core_reg
+            elif autoload and brand_reg and _module_available(brand_reg.extension_name):
+                chosen_reg = brand_reg
+            elif core_reg and _module_available(core_reg.extension_name):
+                chosen_reg = core_reg
+            if chosen_reg and chosen_reg.html_theme_name:
+                config.epub_theme = chosen_reg.html_theme_name
