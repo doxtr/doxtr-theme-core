@@ -323,3 +323,320 @@ def test_epub_renderer_orchestration_and_config(monkeypatch, tmp_path: Path) -> 
     res3 = setup_brand_theme(app3, "demo_epub")
     assert res3["epub_renderer"] is None
     assert "doxtr_epub_theme_demo_epub" not in app3.extensions
+
+
+def test_activate_brand_theme_deferred_apply_and_mix_and_match(monkeypatch, tmp_path: Path) -> None:
+    import sys
+    from types import ModuleType
+    from doxtr_theme_core import activate_brand_theme
+
+    brand = ThemeSpec(
+        name="mixdemo",
+        light=ColorPalette(primary="#2B4C7E", page="#FFFFFF"),
+        dark=ColorPalette(primary="#93C5FD", page="#121826"),
+        fonts=FontSpec(main_font="Ubuntu", sans_font="Ubuntu", mono_font="Ubuntu Mono"),
+    )
+    register_brand_theme(brand)
+    register_renderer("html", "mixdemo", "doxtr_html_theme_mixdemo", html_theme_name="doxtr_mixdemo")
+    register_renderer("pdf", "mixdemo", "doxtr_pdf_theme_mixdemo")
+    register_renderer("epub", "mixdemo", "doxtr_epub_theme_mixdemo", html_theme_name="doxtr_epub_mixdemo")
+
+    core_html = ModuleType("doxtr_html_theme_core")
+    core_html.setup = lambda app: {"version": "0.1"}  # type: ignore[attr-defined]
+    core_pdf = ModuleType("doxtr_pdf_theme_core")
+    core_pdf.setup = lambda app: {"version": "0.1"}  # type: ignore[attr-defined]
+    core_epub = ModuleType("doxtr_epub_theme_core")
+    core_epub.setup = lambda app: {"version": "0.1"}  # type: ignore[attr-defined]
+    brand_mod = ModuleType("doxtr_theme_mixdemo")
+    brand_mod.setup = lambda app: setup_brand_theme(app, "mixdemo")  # type: ignore[attr-defined]
+    brand_html = ModuleType("doxtr_html_theme_mixdemo")
+    brand_html.setup = lambda app: {"version": "0.1"}  # type: ignore[attr-defined]
+    brand_pdf = ModuleType("doxtr_pdf_theme_mixdemo")
+    brand_pdf.setup = lambda app: {"version": "0.1"}  # type: ignore[attr-defined]
+    brand_epub = ModuleType("doxtr_epub_theme_mixdemo")
+    brand_epub.setup = lambda app: {"version": "0.1"}  # type: ignore[attr-defined]
+
+    for name, mod in {
+        "doxtr_html_theme_core": core_html,
+        "doxtr_pdf_theme_core": core_pdf,
+        "doxtr_epub_theme_core": core_epub,
+        "doxtr_theme_mixdemo": brand_mod,
+        "doxtr_html_theme_mixdemo": brand_html,
+        "doxtr_pdf_theme_mixdemo": brand_pdf,
+        "doxtr_epub_theme_mixdemo": brand_epub,
+    }.items():
+        monkeypatch.setitem(sys.modules, name, mod)
+
+    # 1) Explicit -core extension in conf.py overrides brand autoload for that format
+    src1 = tmp_path / "mix1"
+    src1.mkdir()
+    (src1 / "conf.py").write_text(
+        "project = 'Mix1'\n"
+        "extensions = ['doxtr_theme_mixdemo', 'doxtr_html_theme_core', 'doxtr_pdf_theme_core']\n"
+        "html_theme = 'basic'\n",
+        encoding="utf-8",
+    )
+    (src1 / "index.rst").write_text("M1\n==\n", encoding="utf-8")
+    app1 = Sphinx(str(src1), str(src1), str(tmp_path / "out_mix1"), str(tmp_path / "dt_mix1"), buildername="html")
+    assert "doxtr_html_theme_core" in app1.extensions
+    assert "doxtr_html_theme_mixdemo" not in app1.extensions
+    assert "doxtr_pdf_theme_core" in app1.extensions
+    assert "doxtr_pdf_theme_mixdemo" not in app1.extensions
+    assert app1.config.doxtr_resolved_semantic_palette["primary"] == "#2B4C7E"
+
+    # 1b) html_theme='doxtr_core' with brand suite selects core HTML instead of brand HTML
+    import sphinx as _sphinx
+
+    basic_theme_dir = str(Path(_sphinx.__file__).resolve().parent / "themes" / "basic")
+
+    def _mock_core_html_setup(app):
+        app.add_html_theme("doxtr_core", basic_theme_dir)
+        return {"version": "0.1"}
+
+    core_html.setup = _mock_core_html_setup  # type: ignore[attr-defined]
+    src1b = tmp_path / "mix1b"
+    src1b.mkdir()
+    (src1b / "conf.py").write_text(
+        "project = 'Mix1b'\n"
+        "extensions = ['doxtr_theme_mixdemo', 'doxtr_pdf_theme_core']\n"
+        "html_theme = 'doxtr_core'\n",
+        encoding="utf-8",
+    )
+    (src1b / "index.rst").write_text("M1b\n===\n", encoding="utf-8")
+    app1b = Sphinx(str(src1b), str(src1b), str(tmp_path / "out_mix1b"), str(tmp_path / "dt_mix1b"), buildername="html")
+    assert "doxtr_html_theme_core" in app1b.extensions
+    assert "doxtr_html_theme_mixdemo" not in app1b.extensions
+
+    # 2) activate_brand_theme activates brand & deferred _ensure_brand_applied works after config-inited
+    src2 = tmp_path / "deferred"
+    src2.mkdir()
+    (src2 / "conf.py").write_text(
+        "project = 'Def'\nextensions = []\nhtml_theme = 'basic'\ndoxtr_color_scheme = 'dark'\n",
+        encoding="utf-8",
+    )
+    (src2 / "index.rst").write_text("Def\n===\n", encoding="utf-8")
+    app2 = Sphinx(str(src2), str(src2), str(tmp_path / "out_def"), str(tmp_path / "dt_def"), buildername="html")
+    activate_brand_theme(app2, "mixdemo")
+    assert "doxtr_pdf_theme_mixdemo" not in app2.extensions
+    assert "doxtr_html_theme_mixdemo" not in app2.extensions
+    app2.events.emit("builder-inited")
+    assert app2.config.doxtr_dark_mode is True
+    assert app2.config.doxtr_resolved_semantic_palette["primary"] == "#2B4C7E"
+
+    # 3) Explicit Sphinx built-in defaults (html_theme='alabaster', epub_theme='epub') are preserved
+    src3 = tmp_path / "explicit_builtins"
+    src3.mkdir()
+    (src3 / "conf.py").write_text(
+        "project = 'Builtins'\nextensions = ['doxtr_theme_mixdemo']\nhtml_theme = 'alabaster'\nepub_theme = 'epub'\n",
+        encoding="utf-8",
+    )
+    (src3 / "index.rst").write_text("Builtins\n========\n", encoding="utf-8")
+    app3 = Sphinx(str(src3), str(src3), str(out_bi := tmp_path / "out_bi"), str(tmp_path / "dt_bi"), buildername="html")
+    assert app3.config.html_theme == "alabaster"
+    assert app3.config.epub_theme == "epub"
+    assert out_bi is not None
+
+
+def test_cyclic_renderer_and_lazy_brand_activation_no_recursion(monkeypatch, tmp_path: Path) -> None:
+    import sys
+    from io import StringIO
+    from types import ModuleType
+    from doxtr_theme_core import DEFAULT_CORE_THEME_SPEC, activate_brand_theme, has_explicit_brand_config
+
+    cyc_spec = ThemeSpec(
+        name="cyc",
+        light=ColorPalette(primary="#13579B", page="#FFFFFF"),
+        dark=ColorPalette(primary="#93C5FD", page="#0F172A"),
+    )
+    dupfail_spec = ThemeSpec(
+        name="dupfail",
+        light=ColorPalette(primary="#2468AC", page="#FFFFFF"),
+        dark=ColorPalette(primary="#7DD3FC", page="#0F172A"),
+    )
+    register_brand_theme(cyc_spec)
+    register_brand_theme(dupfail_spec)
+    register_renderer("html", "cyc", "doxtr_html_theme_cyc", html_theme_name="basic")
+    register_renderer("html", "dupfail", "doxtr_html_theme_dupfail", html_theme_name="basic")
+
+    core_html = ModuleType("doxtr_html_theme_core")
+    core_html.setup = lambda app: {"version": "0.1"}  # type: ignore[attr-defined]
+    core_pdf = ModuleType("doxtr_pdf_theme_core")
+    core_pdf.setup = lambda app: {"version": "0.1"}  # type: ignore[attr-defined]
+    core_epub = ModuleType("doxtr_epub_theme_core")
+    core_epub.setup = lambda app: {"version": "0.1"}  # type: ignore[attr-defined]
+
+    cyc_mod = ModuleType("doxtr_theme_cyc")
+
+    def _cyc_setup(app):
+        return setup_brand_theme(app, "cyc")
+
+    cyc_mod.setup = _cyc_setup  # type: ignore[attr-defined]
+
+    cyc_html = ModuleType("doxtr_html_theme_cyc")
+
+    def _cyc_html_setup(app):
+        app.setup_extension("doxtr_theme_cyc")
+        return {"version": "0.1"}
+
+    cyc_html.setup = _cyc_html_setup  # type: ignore[attr-defined]
+
+    dupfail_mod = ModuleType("doxtr_theme_dupfail")
+
+    def _dupfail_setup(app):
+        return setup_brand_theme(app, "dupfail")
+
+    dupfail_mod.setup = _dupfail_setup  # type: ignore[attr-defined]
+
+    dupfail_html = ModuleType("doxtr_html_theme_dupfail")
+
+    def _dupfail_html_setup(app):
+        raise RuntimeError("boom")
+
+    dupfail_html.setup = _dupfail_html_setup  # type: ignore[attr-defined]
+
+    for mod_name, mod in {
+        "doxtr_html_theme_core": core_html,
+        "doxtr_pdf_theme_core": core_pdf,
+        "doxtr_epub_theme_core": core_epub,
+        "doxtr_theme_cyc": cyc_mod,
+        "doxtr_html_theme_cyc": cyc_html,
+        "doxtr_theme_dupfail": dupfail_mod,
+        "doxtr_html_theme_dupfail": dupfail_html,
+    }.items():
+        monkeypatch.setitem(sys.modules, mod_name, mod)
+
+    # 1a) Cyclic renderer starting from brand with -D doxtr_theme_brand=core -> no recursion
+    src1 = tmp_path / "cyc_brand"
+    src1.mkdir()
+    (src1 / "conf.py").write_text(
+        "project = 'Cyc1'\nextensions = ['doxtr_theme_cyc']\nhtml_theme = 'basic'\n",
+        encoding="utf-8",
+    )
+    (src1 / "index.rst").write_text("C1\n==\n", encoding="utf-8")
+    warn1 = StringIO()
+    app1 = Sphinx(
+        str(src1),
+        str(src1),
+        str(tmp_path / "out_cyc1"),
+        str(tmp_path / "dt_cyc1"),
+        buildername="html",
+        confoverrides={"doxtr_theme_brand": "core"},
+        status=None,
+        warning=warn1,
+    )
+    assert "maximum recursion depth exceeded" not in warn1.getvalue().lower()
+    assert "doxtr_html_theme_cyc" in app1.extensions
+    assert app1.config.doxtr_active_brand == "core"
+
+    # 1b) Cyclic renderer starting from renderer first -> no recursion
+    src1b = tmp_path / "cyc_renderer"
+    src1b.mkdir()
+    (src1b / "conf.py").write_text(
+        "project = 'Cyc1b'\nextensions = ['doxtr_html_theme_cyc']\nhtml_theme = 'basic'\n",
+        encoding="utf-8",
+    )
+    (src1b / "index.rst").write_text("C1b\n===\n", encoding="utf-8")
+    warn1b = StringIO()
+    app1b = Sphinx(
+        str(src1b),
+        str(src1b),
+        str(tmp_path / "out_cyc1b"),
+        str(tmp_path / "dt_cyc1b"),
+        buildername="html",
+        status=None,
+        warning=warn1b,
+    )
+    assert "maximum recursion depth exceeded" not in warn1b.getvalue().lower()
+    assert "doxtr_html_theme_cyc" in app1b.extensions
+    assert "doxtr_theme_cyc" in app1b.extensions
+
+    # 2) Misconfigured self-referential override doxtr_html_renderer='doxtr_theme_cyc'
+    src2 = tmp_path / "self_override"
+    src2.mkdir()
+    (src2 / "conf.py").write_text(
+        "project = 'Cyc2'\nextensions = ['doxtr_theme_cyc']\n"
+        "doxtr_html_renderer = 'doxtr_theme_cyc'\nhtml_theme = 'basic'\n",
+        encoding="utf-8",
+    )
+    (src2 / "index.rst").write_text("C2\n==\n", encoding="utf-8")
+    warn2 = StringIO()
+    app2 = Sphinx(
+        str(src2),
+        str(src2),
+        str(tmp_path / "out_cyc2"),
+        str(tmp_path / "dt_cyc2"),
+        buildername="html",
+        status=None,
+        warning=warn2,
+    )
+    w2 = warn2.getvalue()
+    assert "maximum recursion depth exceeded" not in w2.lower()
+    assert "Skipping cyclic renderer 'doxtr_theme_cyc'" in w2
+    assert "doxtr_html_theme_cyc" in app2.extensions
+
+    # 3) Failing renderer whose registered name == convention name logs warning only once
+    src3 = tmp_path / "dupfail"
+    src3.mkdir()
+    (src3 / "conf.py").write_text(
+        "project = 'DupFail'\nextensions = ['doxtr_theme_dupfail']\nhtml_theme = 'basic'\n",
+        encoding="utf-8",
+    )
+    (src3 / "index.rst").write_text("DF\n==\n", encoding="utf-8")
+    warn3 = StringIO()
+    app3 = Sphinx(
+        str(src3),
+        str(src3),
+        str(tmp_path / "out_df"),
+        str(tmp_path / "dt_df"),
+        buildername="html",
+        status=None,
+        warning=warn3,
+    )
+    assert warn3.getvalue().count("Could not load renderer 'doxtr_html_theme_dupfail'") == 1
+    assert "doxtr_html_theme_core" in app3.extensions
+
+    # 4) Stale auto-populated Core spec/dark palette are superseded by lazy activate_brand_theme
+    src4 = tmp_path / "stale_core"
+    src4.mkdir()
+    (src4 / "conf.py").write_text(
+        "project = 'StaleCore'\nextensions = ['doxtr_theme_core']\nhtml_theme = 'basic'\n",
+        encoding="utf-8",
+    )
+    (src4 / "index.rst").write_text("SC\n==\n", encoding="utf-8")
+    app4 = Sphinx(
+        str(src4),
+        str(src4),
+        str(tmp_path / "out_sc"),
+        str(tmp_path / "dt_sc"),
+        buildername="html",
+    )
+    assert app4.config.doxtr_active_brand == "core"
+    assert has_explicit_brand_config(app4.config) is False
+    activate_brand_theme(app4, "cyc")
+    assert app4.config.doxtr_active_brand == "cyc"
+    assert app4.config.doxtr_theme_spec.name == "cyc"
+    app4.events.emit("builder-inited")
+    assert app4.config.doxtr_resolved_semantic_palette["primary"] == "#13579B"
+    assert app4.config.doxtr_dark_semantic_palette["primary"] == "#93C5FD"
+
+    # Explicit user doxtr_theme_spec = DEFAULT_CORE_THEME_SPEC must not be overwritten
+    src5 = tmp_path / "explicit_spec"
+    src5.mkdir()
+    (src5 / "conf.py").write_text(
+        "from doxtr_theme_core import DEFAULT_CORE_THEME_SPEC\n"
+        "project = 'ExplicitSpec'\n"
+        "extensions = ['doxtr_theme_core']\n"
+        "doxtr_theme_spec = DEFAULT_CORE_THEME_SPEC\n"
+        "html_theme = 'basic'\n",
+        encoding="utf-8",
+    )
+    (src5 / "index.rst").write_text("ES\n==\n", encoding="utf-8")
+    app5 = Sphinx(
+        str(src5),
+        str(src5),
+        str(tmp_path / "out_es"),
+        str(tmp_path / "dt_es"),
+        buildername="html",
+    )
+    assert has_explicit_brand_config(app5.config) is True
+    assert get_active_theme(app5.config).name == "core"

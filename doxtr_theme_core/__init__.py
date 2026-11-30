@@ -80,9 +80,12 @@ from .fonts import (
 )
 from .guidance import CORE_AI_STYLE_GUIDANCE, format_brand_guidance, get_ai_style_guidance
 from .orchestrator import (
+    _ensure_brand_applied,
+    activate_brand_theme,
     apply_brand_to_config,
     get_active_theme,
     get_brand_theme,
+    has_explicit_brand_config,
     list_brand_themes,
     register_brand_theme,
     register_renderer,
@@ -98,7 +101,7 @@ from .spec import (
     ThemeSpec,
 )
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 __all__ = [
     "__version__",
@@ -168,6 +171,8 @@ __all__ = [
     "get_brand_theme",
     "list_brand_themes",
     "get_active_theme",
+    "has_explicit_brand_config",
+    "activate_brand_theme",
     "register_renderer",
     "setup_brand_theme",
     "add_config_value_if_missing",
@@ -223,6 +228,7 @@ def setup(app: Any) -> dict[str, Any]:
     add_config_value_if_missing(app, "doxtr_wcag_color_debug", False, "env")
 
     app.connect("config-inited", apply_brand_to_config, priority=800)
+    app.connect("builder-inited", _ensure_brand_applied, priority=50)
 
     return {
         "version": __version__,
