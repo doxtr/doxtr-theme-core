@@ -118,6 +118,8 @@ class ThemeSpec:
     pdf_defaults: dict[str, Any] = field(default_factory=dict)
     epub_options: dict[str, Any] = field(default_factory=dict)
     swift_options: dict[str, Any] = field(default_factory=dict)
+    pygments_style: str | None = None
+    pygments_dark_style: str | None = None
 
 
 class ThemeRegistry:

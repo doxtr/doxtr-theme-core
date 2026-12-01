@@ -6,7 +6,7 @@ import colorsys
 import copy
 import logging
 import re
-from typing import Any, Callable, Dict, Optional, Union
+from typing import Any, Callable, Dict, Optional, Sequence, Union
 
 logger = logging.getLogger(__name__)
 
@@ -226,6 +226,57 @@ def get_highest_contrast_color(
     if adjust_percent != 0.0:
         return adjust_hex_brightness(candidate, adjust_percent)
     return candidate
+
+
+def blend_hex(color_a: str, color_b: str, weight_a: float) -> str:
+    """Linearly blend two hex colors in sRGB space and return ``#RRGGBB``."""
+    w = max(0.0, min(1.0, float(weight_a)))
+    ra, ga, ba = _hex_to_rgb(color_a)
+    rb, gb, bb = _hex_to_rgb(color_b)
+    r = max(0, min(255, round(ra * w + rb * (1.0 - w))))
+    g = max(0, min(255, round(ga * w + gb * (1.0 - w))))
+    b = max(0, min(255, round(ba * w + bb * (1.0 - w))))
+    return f"#{r:02X}{g:02X}{b:02X}"
+
+
+def compute_tinted_surface(
+    accent_color: str,
+    page_bg: str,
+    foregrounds: Sequence[str],
+    *,
+    mix_ratio: float = 0.16,
+    wcag_level: float = 4.5,
+) -> str:
+    """Blend *accent_color* into *page_bg* while preserving WCAG contrast.
+
+    Returns the highest-saturation blend up to *mix_ratio* such that every
+    hex color in *foregrounds* meets at least *wcag_level* contrast against it.
+    """
+    valid_fgs = [
+        fg for fg in foregrounds if isinstance(fg, str) and fg.startswith("#")
+    ]
+    if (
+        not valid_fgs
+        or not isinstance(accent_color, str)
+        or not accent_color.startswith("#")
+        or not isinstance(page_bg, str)
+        or not page_bg.startswith("#")
+    ):
+        return page_bg
+
+    steps = max(0, int(round(mix_ratio * 100)))
+    best_cand = page_bg
+    best_min = min(get_contrast_ratio(fg, page_bg) for fg in valid_fgs)
+    for i in range(steps + 1):
+        w = max(0.0, round(mix_ratio - i * 0.01, 4))
+        cand = blend_hex(accent_color, page_bg, w)
+        min_cr = min(get_contrast_ratio(fg, cand) for fg in valid_fgs)
+        if min_cr >= wcag_level:
+            return cand
+        if min_cr > best_min:
+            best_cand = cand
+            best_min = min_cr
+    return best_cand
 
 
 def hex_to_cmyk_string(hex_color: str) -> Optional[str]:
@@ -806,6 +857,7 @@ def ensure_palette_wcag(
         "warning",
         "danger",
         "accent",
+        "link",
         "text",
         "text_muted",
     ),
@@ -953,6 +1005,41 @@ def _ensure_contrast_text(
     )
 
 
+_STANDARD_CSS_PALETTE_KEYS: frozenset[str] = frozenset(
+    {
+        "primary",
+        "on_primary",
+        "secondary",
+        "info",
+        "success",
+        "warning",
+        "danger",
+        "tint_success",
+        "tint_danger",
+        "tint_warning",
+        "tint_info",
+        "page",
+        "surface",
+        "surface_alt",
+        "border",
+        "text",
+        "text_muted",
+        "accent",
+        "link",
+        "code_bg",
+        "code_fg",
+        "dark",
+    }
+)
+
+
+def _format_css_font_stack(family_or_stack: str, fallback_stack: str) -> str:
+    val = family_or_stack.strip()
+    if "," in val or "'" in val or '"' in val:
+        return val
+    return f"'{val}', {fallback_stack}"
+
+
 def generate_css_tokens(
     light_palette: dict[str, str],
     dark_palette: dict[str, str],
@@ -960,6 +1047,7 @@ def generate_css_tokens(
     css_body_stack: str = "system-ui, -apple-system, 'Segoe UI', sans-serif",
     css_heading_stack: str = "system-ui, -apple-system, 'Segoe UI', sans-serif",
     css_mono_stack: str = "ui-monospace, 'Cascadia Mono', 'SFMono-Regular', monospace",
+    heading_fonts: dict[str, str] | None = None,
     font_faces_css: str = "",
     wcag_level: float = 4.5,
     wcag_color_debug: bool = False,
@@ -1035,14 +1123,65 @@ def generate_css_tokens(
         wcag_level=wcag_level,
         color_debug=wcag_color_debug,
     )
+    l_link = str(lp.get("link") or lp["primary"])
+    d_link = str(dp.get("link") or dp["primary"])
+    l_on_primary = (
+        get_highest_contrast_color(
+            l_bg,
+            str(lp["primary"]),
+            target="foreground",
+            wcag_level=wcag_level,
+            color_debug=wcag_color_debug,
+        )
+        or l_bg
+    )
+    d_on_primary = (
+        get_highest_contrast_color(
+            d_bg,
+            str(dp["primary"]),
+            target="foreground",
+            wcag_level=wcag_level,
+            color_debug=wcag_color_debug,
+        )
+        or d_bg
+    )
+    l_tint_success = compute_tinted_surface(
+        str(lp["success"]), l_bg, (l_txt, l_link), wcag_level=wcag_level
+    )
+    d_tint_success = compute_tinted_surface(
+        str(dp["success"]), d_bg, (d_txt, d_link), wcag_level=wcag_level
+    )
+    l_tint_danger = compute_tinted_surface(
+        str(lp["danger"]), l_bg, (l_txt, l_link), wcag_level=wcag_level
+    )
+    d_tint_danger = compute_tinted_surface(
+        str(dp["danger"]), d_bg, (d_txt, d_link), wcag_level=wcag_level
+    )
+    l_tint_warning = compute_tinted_surface(
+        str(lp["warning"]), l_bg, (l_txt, l_link), wcag_level=wcag_level
+    )
+    d_tint_warning = compute_tinted_surface(
+        str(dp["warning"]), d_bg, (d_txt, d_link), wcag_level=wcag_level
+    )
+    l_tint_info = compute_tinted_surface(
+        str(lp["info"]), l_bg, (l_txt, l_link), wcag_level=wcag_level
+    )
+    d_tint_info = compute_tinted_surface(
+        str(dp["info"]), d_bg, (d_txt, d_link), wcag_level=wcag_level
+    )
 
     pairs: dict[str, tuple[str, str]] = {
         "primary": (str(lp["primary"]), str(dp["primary"])),
+        "on-primary": (l_on_primary, d_on_primary),
         "secondary": (str(lp["secondary"]), str(dp["secondary"])),
         "info": (str(lp["info"]), str(dp["info"])),
         "success": (str(lp["success"]), str(dp["success"])),
         "warning": (str(lp["warning"]), str(dp["warning"])),
         "danger": (str(lp["danger"]), str(dp["danger"])),
+        "tint-success": (l_tint_success, d_tint_success),
+        "tint-danger": (l_tint_danger, d_tint_danger),
+        "tint-warning": (l_tint_warning, d_tint_warning),
+        "tint-info": (l_tint_info, d_tint_info),
         "bg": (l_bg, d_bg),
         "text": (l_txt, d_txt),
         "text-muted": (
@@ -1065,14 +1204,37 @@ def generate_css_tokens(
         "surface-alt": (str(lp["surface_alt"]), str(dp["surface_alt"])),
         "border": (str(lp["border"]), str(dp["border"])),
         "accent": (str(lp["accent"]), str(dp["accent"])),
+        "link": (l_link, d_link),
         "code-bg": (l_code_bg, d_code_bg),
         "code-fg": (l_code_fg, d_code_fg),
     }
+    for extra_key in sorted((set(light_palette) | set(dark_palette)) - _STANDARD_CSS_PALETTE_KEYS):
+        raw_lv = light_palette.get(extra_key)
+        raw_dv = dark_palette.get(extra_key)
+        lv_str = raw_lv.strip() if isinstance(raw_lv, str) else ""
+        dv_str = raw_dv.strip() if isinstance(raw_dv, str) else ""
+        if not (lv_str.startswith("#") or dv_str.startswith("#")):
+            continue
+        css_key = re.sub(r"[^a-z0-9]+", "-", str(extra_key).lower()).strip("-")
+        if css_key and css_key not in pairs:
+            pairs[css_key] = (lv_str or dv_str, dv_str or lv_str)
+
     light_lines = "\n".join(f"  --dd-{k}: {lv};" for k, (lv, _) in pairs.items())
     dark_lines = "\n".join(f"  --dd-{k}: {dv};" for k, (_, dv) in pairs.items())
     ld_lines = "\n".join(
         f"  --dd-{k}: light-dark({lv}, {dv});" for k, (lv, dv) in pairs.items()
     )
+
+    heading_lines_list: list[str] = []
+    for lvl, fam in sorted((heading_fonts or {}).items()):
+        if not isinstance(fam, str) or not fam.strip():
+            continue
+        safe_lvl = re.sub(r"[^a-z0-9]+", "-", str(lvl).lower()).strip("-")
+        if safe_lvl:
+            heading_lines_list.append(
+                f"  --dd-font-heading-{safe_lvl}: {_format_css_font_stack(fam, css_heading_stack)};"
+            )
+    heading_font_block = ("\n" + "\n".join(heading_lines_list)) if heading_lines_list else ""
 
     parts = []
     if font_faces_css:
@@ -1082,7 +1244,7 @@ def generate_css_tokens(
   color-scheme: light dark;
   --dd-font-sans: {css_body_stack};
   --dd-font-heading: {css_heading_stack};
-  --dd-font-mono: {css_mono_stack};
+  --dd-font-mono: {css_mono_stack};{heading_font_block}
 {light_lines}
 }}
 

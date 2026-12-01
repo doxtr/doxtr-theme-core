@@ -435,15 +435,37 @@ def _apply_default_sphinx_theme(
 
     prefix = f"doxtr_{target_format}_theme_"
     loaded_exts = getattr(app, "extensions", {}) or {}
-    if any(
-        ext.startswith(prefix) and ext not in {f"{prefix}core", f"{prefix}{spec.name}"}
-        for ext in loaded_exts
-    ):
+    brand_reg = _REGISTRY.get_renderer(target_format, spec.name)
+    core_reg = _REGISTRY.get_renderer(target_format, "core")
+    allowed_loaded = {f"{prefix}core", f"{prefix}{spec.name}"}
+    if brand_reg:
+        allowed_loaded.add(brand_reg.extension_name)
+    if core_reg:
+        allowed_loaded.add(core_reg.extension_name)
+
+    reg_by_ext = {
+        reg.extension_name: reg
+        for (fmt, _b), reg in _REGISTRY._renderers.items()
+        if fmt == target_format
+    }
+    renderer_key = f"doxtr_{target_format}_renderer"
+    renderer_override = (
+        raw_cfg.get(renderer_key)
+        or overrides.get(renderer_key)
+        or getattr(config, renderer_key, None)
+    )
+    if renderer_override and renderer_override in loaded_exts:
+        reg_override = reg_by_ext.get(str(renderer_override))
+        if reg_override and reg_override.html_theme_name:
+            setattr(config, attr_name, reg_override.html_theme_name)
+            return
+        if str(renderer_override).startswith(prefix):
+            return
+
+    if any(ext.startswith(prefix) and ext not in allowed_loaded for ext in loaded_exts):
         return
 
     autoload = bool(getattr(config, "doxtr_autoload_renderers", True))
-    brand_reg = _REGISTRY.get_renderer(target_format, spec.name)
-    core_reg = _REGISTRY.get_renderer(target_format, "core")
     chosen_reg = None
     if brand_reg and brand_reg.extension_name in loaded_exts:
         chosen_reg = brand_reg
@@ -469,6 +491,8 @@ def apply_brand_to_config(app: Any, config: Any) -> None:
     3. Any user settings in ``conf.py`` always win over brand defaults.
     """
     sync_color_scheme(config)
+    raw_cfg = getattr(config, "_raw_config", None) or {}
+    overrides = getattr(config, "_overrides", None) or {}
     raw_explicit_spec = getattr(config, "doxtr_theme_spec", None)
     auto_spec = getattr(config, "_doxtr_auto_theme_spec", None)
     user_supplied_spec = isinstance(raw_explicit_spec, ThemeSpec) and raw_explicit_spec is not auto_spec
@@ -481,6 +505,14 @@ def apply_brand_to_config(app: Any, config: Any) -> None:
         except AttributeError:
             pass
 
+    if (
+        spec.name != "core"
+        and "doxtr_wcag_level" not in raw_cfg
+        and "doxtr_wcag_level" not in overrides
+        and getattr(spec, "wcag_level", None) is not None
+    ):
+        config.doxtr_wcag_level = float(spec.wcag_level)
+
     # 1. Seed semantic palette (brand defaults <- user overrides)
     light_pal = spec.light.to_semantic_dict()
     user_pal_raw = dict(getattr(config, "doxtr_semantic_palette", {}) or {})
@@ -491,8 +523,12 @@ def apply_brand_to_config(app: Any, config: Any) -> None:
 
     merged_light = deep_update(copy.deepcopy(light_pal), user_light_pal)
     brand_dark = spec.dark.to_semantic_dict() if spec.dark is not None else {}
-    strategy = getattr(config, "doxtr_dark_mode_strategy", spec.dark_strategy) or "auto"
-    if not getattr(config, "doxtr_dark_mode_strategy", None):
+    if "doxtr_dark_mode_strategy" in raw_cfg or "doxtr_dark_mode_strategy" in overrides:
+        strategy = str(
+            getattr(config, "doxtr_dark_mode_strategy", None) or spec.dark_strategy or "auto"
+        )
+    else:
+        strategy = str(spec.dark_strategy or getattr(config, "doxtr_dark_mode_strategy", "auto") or "auto")
         config.doxtr_dark_mode_strategy = strategy
 
     merged_dark = compute_dark_palette(
@@ -504,8 +540,6 @@ def apply_brand_to_config(app: Any, config: Any) -> None:
     # downstream consumers (doxtr-roadmap, doxtr-music) preserve user-vs-core
     # precedence, while publishing resolved & brand tiers cleanly.
     config.doxtr_resolved_semantic_palette = {**merged_light, "dark": merged_dark}
-    raw_cfg = getattr(config, "_raw_config", None) or {}
-    overrides = getattr(config, "_overrides", None) or {}
     existing_dark = getattr(config, "doxtr_dark_semantic_palette", None)
     auto_dark = getattr(config, "_doxtr_auto_dark_palette", None)
     user_dark_flag = getattr(config, "_doxtr_user_dark_palette", None)
@@ -546,8 +580,50 @@ def apply_brand_to_config(app: Any, config: Any) -> None:
         globals_light.setdefault("mono_font", spec.fonts.mono_font)
         globals_light.setdefault("mono_font_options", spec.fonts.mono_font_options)
         globals_light.setdefault("main_font_size", spec.fonts.main_font_size)
+        if spec.branding.logo_light:
+            globals_light.setdefault("footer_logo", spec.branding.logo_light)
         globals_block["light"] = globals_light
+        if spec.branding.logo_dark:
+            globals_dark = dict(globals_block.get("dark", {}))
+            globals_dark.setdefault("footer_logo", spec.branding.logo_dark)
+            globals_block["dark"] = globals_dark
         brand_pdf["globals"] = globals_block
+
+        heading_fonts = getattr(spec.fonts, "heading_fonts", {}) or {}
+        if heading_fonts:
+            headings_block = dict(brand_pdf.get("headings", {}))
+            is_wrapped_headings = "light" in headings_block or "dark" in headings_block
+            headings_target = (
+                dict(headings_block.get("light", {})) if is_wrapped_headings else headings_block
+            )
+            for lvl in ("chapter", "section", "subsection", "subsubsection"):
+                if heading_fonts.get(lvl):
+                    lvl_cfg = dict(headings_target.get(lvl, {}))
+                    lvl_cfg.setdefault("font", heading_fonts[lvl])
+                    lvl_cfg.setdefault("number_font", heading_fonts[lvl])
+                    headings_target[lvl] = lvl_cfg
+            if headings_target:
+                if is_wrapped_headings:
+                    headings_block["light"] = headings_target
+                    brand_pdf["headings"] = headings_block
+                else:
+                    brand_pdf["headings"] = headings_target
+            if heading_fonts.get("part"):
+                parts_block = dict(brand_pdf.get("parts", {}))
+                is_wrapped_parts = "light" in parts_block or "dark" in parts_block
+                parts_target = (
+                    dict(parts_block.get("light", {})) if is_wrapped_parts else parts_block
+                )
+                parts_target.setdefault("font", heading_fonts["part"])
+                parts_target.setdefault("number_font", heading_fonts["part"])
+                parts_target.setdefault("number_part_font", heading_fonts["part"])
+                parts_target.setdefault("number_number_font", heading_fonts["part"])
+                if is_wrapped_parts:
+                    parts_block["light"] = parts_target
+                    brand_pdf["parts"] = parts_block
+                else:
+                    brand_pdf["parts"] = parts_target
+
         config.doxtr_theme_defaults = deep_update(brand_pdf, existing_theme_defaults)
     elif existing_theme_defaults:
         config.doxtr_theme_defaults = existing_theme_defaults

@@ -8,9 +8,12 @@ from types import SimpleNamespace
 from sphinx.application import Sphinx
 
 from doxtr_theme_core import (
+    DEFAULT_CORE_THEME_SPEC,
     ColorPalette,
     FontSpec,
     ThemeSpec,
+    blend_hex,
+    compute_tinted_surface,
     enforce_pygments_css_wcag,
     enforce_pygments_latex_wcag,
     ensure_palette_wcag,
@@ -640,3 +643,243 @@ def test_cyclic_renderer_and_lazy_brand_activation_no_recursion(monkeypatch, tmp
     )
     assert has_explicit_brand_config(app5.config) is True
     assert get_active_theme(app5.config).name == "core"
+
+
+def test_cross_brand_renderer_tokens_and_font_collection(tmp_path: Path, monkeypatch) -> None:
+    import sys
+    from types import ModuleType
+    from sphinx.application import Sphinx
+
+    from doxtr_theme_core import (
+        BrandConfig,
+        ColorPalette,
+        FontSpec,
+        ThemeSpec,
+        collect_theme_fonts,
+        register_brand_theme,
+        register_renderer,
+    )
+    from doxtr_theme_core.orchestrator import _REGISTRY
+
+    font_dir = tmp_path / "pkg_fonts"
+    font_dir.mkdir()
+    ttf_stub = font_dir / "MockSans-Regular.ttf"
+    ttf_stub.write_bytes(b"TTF0")
+
+    alt_html_mod = ModuleType("doxtr_html_theme_mockalt")
+    alt_html_mod.setup = lambda app: {"version": "0.1.0", "parallel_read_safe": True}  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "doxtr_html_theme_mockalt", alt_html_mod)
+
+    alt_brand = ThemeSpec(
+        name="altbrand",
+        light=ColorPalette(
+            primary="#268BD2",
+            page="#FDF6E3",
+            text="#586E75",
+            extra={"link": "#2AA198", "base03": "#002B36"},
+        ),
+        dark=ColorPalette(
+            primary="#268BD2",
+            page="#002B36",
+            text="#839496",
+            extra={"link": "#2AA198", "base03": "#002B36"},
+        ),
+        fonts=FontSpec(
+            main_font="IBM Plex Serif",
+            sans_font="IBM Plex Sans Condensed",
+            mono_font="IBM Plex Mono",
+            registered_families={
+                "MockSans": {
+                    "dir": str(font_dir),
+                    "upright": "MockSans-Regular.ttf",
+                }
+            },
+            heading_fonts={"part": "IBM Plex Serif", "chapter": "IBM Plex Sans Condensed"},
+        ),
+        branding=BrandConfig(name="altbrand", logo_light=str(tmp_path / "l.png"), logo_dark=str(tmp_path / "d.png")),
+        dark_strategy="invert",
+        wcag_level=4.5,
+        pygments_style="solarized-light",
+        pygments_dark_style="solarized-dark",
+    )
+    brand_mod = ModuleType("doxtr_theme_altbrand")
+    brand_mod.setup = lambda app: (setup_brand_theme(app, "altbrand"), {"version": "0.1.0"})[1]  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "doxtr_theme_altbrand", brand_mod)
+
+    _REGISTRY._brands["altbrand"] = alt_brand
+    _REGISTRY._renderers[("html", "altbrand")] = register_renderer(
+        "html",
+        "altbrand",
+        "doxtr_html_theme_mockalt",
+        html_theme_name="basic",
+    )
+    monkeypatch.setattr(sys.modules[__name__], "tmp_path", tmp_path, raising=False)
+    try:
+        css = generate_css_tokens(
+            alt_brand.light.to_semantic_dict(),
+            alt_brand.dark.to_semantic_dict(),  # type: ignore[union-attr]
+            heading_fonts=alt_brand.fonts.heading_fonts,
+        )
+        assert "--dd-link:" in css
+        assert "--dd-base03: #002B36;" in css
+        assert "--dd-font-heading-chapter: 'IBM Plex Sans Condensed'" in css
+        assert "--dd-font-heading-part: 'IBM Plex Serif'" in css
+
+        src = tmp_path / "alt_src"
+        src.mkdir()
+        (src / "conf.py").write_text(
+            "project = 'Alt'\nextensions = ['doxtr_theme_altbrand']\n",
+            encoding="utf-8",
+        )
+        (src / "index.rst").write_text("Alt\n===\n", encoding="utf-8")
+        app = Sphinx(str(src), str(src), str(tmp_path / "alt_out"), str(tmp_path / "alt_dt"), buildername="html")
+
+        assert app.config.html_theme == "basic"
+        assert app.config.doxtr_dark_mode_strategy == "invert"
+        assert app.config.doxtr_theme_defaults["headings"]["chapter"]["font"] == "IBM Plex Sans Condensed"
+        assert app.config.doxtr_theme_defaults["parts"]["font"] == "IBM Plex Serif"
+        assert app.config.doxtr_theme_defaults["globals"]["light"]["footer_logo"] == str(tmp_path / "l.png")
+        assert app.config.doxtr_theme_defaults["globals"]["dark"]["footer_logo"] == str(tmp_path / "d.png")
+
+        collected = collect_theme_fonts(app.config, confdir=app.confdir)
+        assert [f["name"] for f in collected] == ["MockSans"]
+    finally:
+        _REGISTRY._brands.pop("altbrand", None)
+        _REGISTRY._renderers.pop(("html", "altbrand"), None)
+
+
+def test_blend_hex_and_compute_tinted_surface_and_css_tokens() -> None:
+    import re
+
+    assert blend_hex("#FFFFFF", "#000000", 0.5) == "#808080"
+    assert blend_hex("#FF0000", "#0000FF", 1.5) == "#FF0000"
+    assert blend_hex("#FF0000", "#0000FF", -0.2) == "#0000FF"
+
+    # Invalid inputs gracefully return page_bg
+    assert compute_tinted_surface("invalid", "#FFFFFF", ("#111827",)) == "#FFFFFF"
+    assert compute_tinted_surface("#05C46B", "#FFFFFF", ()) == "#FFFFFF"
+
+    # AA (4.5) and AAA (7.0) enforcement against both text and link
+    for level in (4.5, 7.0):
+        tint = compute_tinted_surface(
+            "#05C46B",
+            "#FFFFFF",
+            ("#111827", "#1E3A8A"),
+            mix_ratio=0.18,
+            wcag_level=level,
+        )
+        assert tint.startswith("#")
+        assert get_contrast_ratio("#111827", tint) >= level
+        assert get_contrast_ratio("#1E3A8A", tint) >= level
+
+    # Verify Core, Aubergine-style, and Solarized-style palettes emit WCAG-compliant tokens
+    sample_palettes = [
+        (
+            "core",
+            DEFAULT_CORE_THEME_SPEC.light.to_semantic_dict(),  # type: ignore[union-attr]
+            {"primary": "#78B4F0", "page": "#242424"},
+        ),
+        (
+            "aubergine",
+            {
+                "primary": "#5B21B6",
+                "secondary": "#1D4ED8",
+                "accent": "#C2410C",
+                "info": "#24598F",
+                "success": "#0E8420",
+                "warning": "#CC7900",
+                "danger": "#C7162B",
+                "page": "#FFFFFF",
+                "surface": "#FAF8FC",
+                "surface_alt": "#F2ECF9",
+                "border": "#D5CBE3",
+                "text": "#111318",
+                "text_muted": "#475569",
+                "link": "#1D4ED8",
+            },
+            {
+                "primary": "#C4B5FD",
+                "secondary": "#60A5FA",
+                "accent": "#FB923C",
+                "info": "#60A5FA",
+                "success": "#4ADE80",
+                "warning": "#FBBF24",
+                "danger": "#F87171",
+                "page": "#111015",
+                "surface": "#1A1721",
+                "surface_alt": "#231E2E",
+                "border": "#362F45",
+                "text": "#F3F1F8",
+                "text_muted": "#B6AFC7",
+                "link": "#60A5FA",
+            },
+        ),
+        (
+            "solarized",
+            {
+                "primary": "#268BD2",
+                "secondary": "#2AA198",
+                "accent": "#CB4B16",
+                "info": "#268BD2",
+                "success": "#859900",
+                "warning": "#B58900",
+                "danger": "#DC322F",
+                "page": "#FDF6E3",
+                "surface": "#EEE8D5",
+                "surface_alt": "#E6DEC8",
+                "border": "#93A1A1",
+                "text": "#586E75",
+                "text_muted": "#657B83",
+                "link": "#268BD2",
+            },
+            {
+                "primary": "#268BD2",
+                "secondary": "#2AA198",
+                "accent": "#CB4B16",
+                "info": "#2AA198",
+                "success": "#859900",
+                "warning": "#B58900",
+                "danger": "#DC322F",
+                "page": "#002B36",
+                "surface": "#073642",
+                "surface_alt": "#0D4452",
+                "border": "#586E75",
+                "text": "#839496",
+                "text_muted": "#93A1A1",
+                "link": "#268BD2",
+            },
+        ),
+    ]
+
+    for brand, light_dict, dark_dict in sample_palettes:
+        css = generate_css_tokens(light_dict, dark_dict)
+        root_m = re.search(r":root\s*\{(.*?)\}", css, re.DOTALL)
+        dark_m = re.search(
+            r"@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root\s*\{(.*?)\}",
+            css,
+            re.DOTALL,
+        )
+        assert root_m is not None and dark_m is not None
+        for mode, block in (("light", root_m.group(1)), ("dark", dark_m.group(1))):
+            vars_map = {
+                k.strip(): v.strip()
+                for k, v in re.findall(r"(--dd-[a-z0-9-]+)\s*:\s*([^;]+);", block)
+            }
+            for tok in (
+                "--dd-on-primary",
+                "--dd-tint-success",
+                "--dd-tint-danger",
+                "--dd-tint-warning",
+                "--dd-tint-info",
+            ):
+                assert tok in vars_map, f"[{brand}/{mode}] missing {tok}"
+
+            assert get_contrast_ratio(vars_map["--dd-on-primary"], vars_map["--dd-primary"]) >= 4.5
+            for tint_key in (
+                "--dd-tint-success",
+                "--dd-tint-danger",
+                "--dd-tint-warning",
+                "--dd-tint-info",
+            ):
+                assert get_contrast_ratio(vars_map["--dd-text"], vars_map[tint_key]) >= 4.5
+                assert get_contrast_ratio(vars_map["--dd-link"], vars_map[tint_key]) >= 4.5

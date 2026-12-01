@@ -26,7 +26,9 @@ from .colors import (
     _normalize_hex_with_alpha,
     _split_hex_opacity,
     adapt_color_to_page,
+    blend_hex,
     compute_dark_palette,
+    compute_tinted_surface,
     deep_update,
     enforce_pygments_css_wcag,
     enforce_pygments_latex_wcag,
@@ -67,6 +69,8 @@ from .fonts import (
     VALID_FONT_KEYS,
     auto_discover_fonts,
     collect_font_files,
+    collect_theme_fonts,
+    discover_fonts_in_dir,
     generate_css_font_faces,
     generate_font_features,
     get_registered_fonts,
@@ -101,7 +105,7 @@ from .spec import (
     ThemeSpec,
 )
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 __all__ = [
     "__version__",
@@ -130,6 +134,8 @@ __all__ = [
     "register_color_operation",
     "get_contrast_ratio",
     "get_highest_contrast_color",
+    "blend_hex",
+    "compute_tinted_surface",
     "hex_dark_invert",
     "hex_to_rgb",
     "hex_to_rgb_floats",
@@ -158,6 +164,8 @@ __all__ = [
     "inject_font_features",
     "process_user_font_config",
     "auto_discover_fonts",
+    "discover_fonts_in_dir",
+    "collect_theme_fonts",
     "collect_font_files",
     "validate_font_files",
     "VALID_FONT_KEYS",

@@ -189,16 +189,16 @@ def _find_bold_weight(by_weight: dict[int, list[Any]], current_weight: int) -> i
     return above[-1] if above else current_weight
 
 
-def auto_discover_fonts(fonts_dir: Union[str, Path]) -> None:
+def discover_fonts_in_dir(fonts_dir: Union[str, Path]) -> List[dict[str, Any]]:
     """Scan *fonts_dir* for ``.ttf`` / ``.otf`` files using ``fontTools`` if installed."""
     try:
         from fontTools.ttLib import TTFont  # type: ignore[import-untyped]
     except ImportError:
         logger.info("[Doxtr Fonts] fonttools not installed; auto-discovery skipped.")
-        return
+        return []
     fonts_dir = Path(fonts_dir)
     if not fonts_dir.is_dir():
-        return
+        return []
     font_entries: List[dict[str, Any]] = []
     variable_fonts: List[dict[str, Any]] = []
     for ext in ("*.ttf", "*.otf"):
@@ -230,11 +230,12 @@ def auto_discover_fonts(fonts_dir: Union[str, Path]) -> None:
             except Exception as exc:
                 logger.debug("[Doxtr Fonts] Metadata read failed for %s: %s", font_path.name, exc)
 
-    existing_names = {f["name"] for f in _registered_fonts}
+    discovered: List[dict[str, Any]] = []
+    seen_names: set[str] = set()
     for item in variable_fonts:
-        if item["family"] in existing_names:
+        if item["family"] in seen_names:
             continue
-        _registered_fonts.append(
+        discovered.append(
             {
                 "name": item["family"],
                 "fonts_dir": fonts_dir,
@@ -246,7 +247,7 @@ def auto_discover_fonts(fonts_dir: Union[str, Path]) -> None:
                 "source": "auto_discover",
             }
         )
-        existing_names.add(item["family"])
+        seen_names.add(item["family"])
 
     families: Dict[str, list[dict[str, Any]]] = {}
     for item in font_entries:
@@ -259,7 +260,7 @@ def auto_discover_fonts(fonts_dir: Union[str, Path]) -> None:
         for weight_class, weight_entries in sorted(by_weight.items()):
             suffix = _get_weight_suffix(weight_class)
             reg_name = f"{family_name} {suffix}".strip() if suffix else family_name
-            if reg_name in existing_names:
+            if reg_name in seen_names:
                 continue
             upright = next((e for e in weight_entries if not e["italic"]), None)
             italic = next((e for e in weight_entries if e["italic"]), None)
@@ -268,7 +269,7 @@ def auto_discover_fonts(fonts_dir: Union[str, Path]) -> None:
             bold_w = _find_bold_weight(by_weight, weight_class)
             bold_e = next((e for e in by_weight.get(bold_w, []) if not e["italic"]), None)
             bi_e = next((e for e in by_weight.get(bold_w, []) if e["italic"]), None)
-            _registered_fonts.append(
+            discovered.append(
                 {
                     "name": reg_name,
                     "fonts_dir": fonts_dir,
@@ -284,55 +285,131 @@ def auto_discover_fonts(fonts_dir: Union[str, Path]) -> None:
                     "source": "auto_discover",
                 }
             )
-            existing_names.add(reg_name)
+            seen_names.add(reg_name)
+    return discovered
+
+
+def auto_discover_fonts(fonts_dir: Union[str, Path]) -> None:
+    """Scan *fonts_dir* and append newly discovered families to ``_registered_fonts``."""
+    existing_names = {f["name"] for f in _registered_fonts}
+    for entry in discover_fonts_in_dir(fonts_dir):
+        if entry["name"] in existing_names:
+            continue
+        _registered_fonts.append(entry)
+        existing_names.add(entry["name"])
+
+
+def _parse_font_entry(
+    name: str,
+    spec: dict[str, Any],
+    base_dir: Path,
+    *,
+    source: str,
+) -> dict[str, Any]:
+    """Normalize a user/theme font family mapping into an internal registry entry."""
+    unknown = set(spec.keys()) - VALID_FONT_KEYS
+    if unknown:
+        logger.warning(
+            "[Doxtr Fonts] Unknown keys in font entry '%s': %s", name, sorted(unknown)
+        )
+    fonts_dir = Path(spec.get("dir", "."))
+    if not fonts_dir.is_absolute():
+        fonts_dir = base_dir / fonts_dir
+    pattern = spec.get("pattern")
+    options = spec.get("options", "")
+    if pattern:
+        weights = spec.get("weights", {})
+        uw = weights.get("upright", "")
+        resolved = _expand_pattern(
+            {
+                "upright": uw,
+                "bold": weights.get("bold", uw),
+                "italic": weights.get("italic", uw),
+                "bold_italic": weights.get("bold_italic", weights.get("bold", uw)),
+            },
+            pattern,
+        )
+    else:
+        upright = spec.get("upright", "")
+        resolved = {
+            "upright": upright,
+            "bold": spec.get("bold", upright),
+            "italic": spec.get("italic", upright),
+            "bold_italic": spec.get("bold_italic", spec.get("bold", upright)),
+        }
+    return {
+        "name": name,
+        "fonts_dir": fonts_dir,
+        "upright": resolved["upright"],
+        "bold": resolved["bold"],
+        "italic": resolved["italic"],
+        "bold_italic": resolved["bold_italic"],
+        "options": options,
+        "source": source,
+    }
 
 
 def process_user_font_config(doxtr_fonts: dict[str, Any], confdir: str) -> None:
     """Parse user ``doxtr_fonts`` config dict and register each family."""
+    base_dir = Path(confdir)
     for name, spec in (doxtr_fonts or {}).items():
-        unknown = set(spec.keys()) - VALID_FONT_KEYS
-        if unknown:
-            logger.warning(
-                "[Doxtr Fonts] Unknown keys in doxtr_fonts '%s': %s", name, sorted(unknown)
-            )
         _registered_fonts[:] = [f for f in _registered_fonts if f["name"] != name]
-        fonts_dir = Path(spec.get("dir", "."))
-        if not fonts_dir.is_absolute():
-            fonts_dir = Path(confdir) / fonts_dir
-        pattern = spec.get("pattern")
-        options = spec.get("options", "")
-        if pattern:
-            weights = spec.get("weights", {})
-            uw = weights.get("upright", "")
-            resolved = _expand_pattern(
-                {
-                    "upright": uw,
-                    "bold": weights.get("bold", uw),
-                    "italic": weights.get("italic", uw),
-                    "bold_italic": weights.get("bold_italic", weights.get("bold", uw)),
-                },
-                pattern,
-            )
-        else:
-            upright = spec.get("upright", "")
-            resolved = {
-                "upright": upright,
-                "bold": spec.get("bold", upright),
-                "italic": spec.get("italic", upright),
-                "bold_italic": spec.get("bold_italic", spec.get("bold", upright)),
-            }
-        _registered_fonts.append(
-            {
-                "name": name,
-                "fonts_dir": fonts_dir,
-                "upright": resolved["upright"],
-                "bold": resolved["bold"],
-                "italic": resolved["italic"],
-                "bold_italic": resolved["bold_italic"],
-                "options": options,
-                "source": "user_config",
-            }
-        )
+        _registered_fonts.append(_parse_font_entry(name, spec, base_dir, source="user_config"))
+
+
+def collect_theme_fonts(
+    config: Any,
+    confdir: Optional[Union[str, Path]] = None,
+    *,
+    spec: Any = None,
+) -> List[dict[str, Any]]:
+    """Return deduplicated font registrations for the active theme + user config.
+
+    Precedence (lowest -> highest):
+    1. ``spec.fonts.fonts_dirs`` (auto-discovered static/variable TTF/OTF files)
+    2. ``spec.fonts.registered_families`` (explicitly declared theme font families)
+    3. ``register_font_family()`` API registrations
+    4. Project ``<confdir>/fonts`` directory (auto-discovered, non-overwriting)
+    5. User ``config.doxtr_fonts`` overrides
+    """
+    if spec is None:
+        from .orchestrator import get_active_theme
+
+        spec = get_active_theme(config)
+
+    merged: Dict[str, dict[str, Any]] = {}
+    base_dir = Path(confdir) if confdir else Path.cwd()
+    fonts_spec = getattr(spec, "fonts", None)
+
+    for raw_dir in (getattr(fonts_spec, "fonts_dirs", ()) or ()):
+        dir_path = Path(raw_dir)
+        if not dir_path.is_absolute():
+            dir_path = base_dir / dir_path
+        for entry in discover_fonts_in_dir(dir_path):
+            merged.setdefault(entry["name"], entry)
+
+    for fam_name, fam_spec in (getattr(fonts_spec, "registered_families", {}) or {}).items():
+        if isinstance(fam_spec, dict):
+            merged[fam_name] = _parse_font_entry(fam_name, fam_spec, base_dir, source="theme_spec")
+
+    for api_entry in _api_font_registrations:
+        merged[api_entry["name"]] = dict(api_entry)
+
+    if confdir:
+        project_fonts = Path(confdir) / "fonts"
+        if project_fonts.is_dir():
+            for entry in discover_fonts_in_dir(project_fonts):
+                merged.setdefault(entry["name"], entry)
+
+    user_fonts = getattr(config, "doxtr_fonts", None) or {}
+    if isinstance(user_fonts, dict):
+        for fam_name, fam_spec in user_fonts.items():
+            if isinstance(fam_spec, dict):
+                merged[fam_name] = _parse_font_entry(
+                    fam_name, fam_spec, base_dir, source="user_config"
+                )
+
+    return list(merged.values())
 
 
 def collect_font_files(registered: List[dict[str, Any]]) -> List[str]:
@@ -397,7 +474,11 @@ def generate_css_font_faces(registered: List[dict[str, Any]], url_prefix: str = 
                 continue
             seen_urls.add(sig)
             ext = Path(fname).suffix.lstrip(".").lower()
-            fmt = "opentype" if ext == "otf" else ("woff2" if ext == "woff2" else "truetype")
+            fmt = (
+                "opentype"
+                if ext == "otf"
+                else ("woff2" if ext == "woff2" else ("woff" if ext == "woff" else "truetype"))
+            )
             blocks.append(
                 f"@font-face {{\n"
                 f"  font-family: '{name}';\n"
