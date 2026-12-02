@@ -12,8 +12,9 @@ logger = logging.getLogger(__name__)
 
 _FALSY_STRINGS = frozenset({"false", "0", "none", "no", ""})
 _MIDDLE_GRAY_LUMINANCE = 0.17912
+_DARK_PAGE_LUMINANCE_THRESHOLD = 0.35
 _RE_SAFE_NAME = re.compile(r"[^a-zA-Z]")
-_BUILTIN_COLOR_OPERATIONS = frozenset({"lighten", "darken", "contrast"})
+_BUILTIN_COLOR_OPERATIONS = frozenset({"lighten", "darken", "tint", "contrast"})
 _custom_color_operations: dict[str, Callable[[str, str], str]] = {}
 
 DOXTR_SEMANTIC_PALETTE: dict[str, str] = {
@@ -499,6 +500,16 @@ def resolve_color(
                 return adjust_hex_brightness(color, -pct) or "#ff0000"
             except (ValueError, TypeError):
                 return _error(f"Invalid darken argument '{op_arg}'.")
+        if op == "tint":
+            try:
+                pct = float(op_arg) if op_arg is not None else 0.0
+            except (ValueError, TypeError):
+                return _error(f"Invalid tint argument '{op_arg}'.")
+            clamped = max(0.0, min(100.0, pct))
+            target_bg = page_bg if isinstance(page_bg, str) and page_bg.startswith("#") else "#FFFFFF"
+            blended = blend_hex(color, target_bg, clamped / 100.0)
+            alpha = _extract_alpha(color)
+            return f"{blended}{alpha}" if alpha else blended
         if op == "contrast":
             if op_arg is None:
                 return _error("'contrast' operation requires a palette key suffix.")
@@ -844,11 +855,118 @@ def _rgb_floats_to_hex(r_s: str, g_s: str, b_s: str) -> str:
     return f"#{r:02X}{g:02X}{b:02X}"
 
 
+def ensure_contrast_fg(
+    fg_color: str,
+    bg_color: str,
+    *,
+    wcag_level: float = 4.5,
+    color_debug: bool = False,
+) -> str:
+    """Adjust *fg_color* so it meets *wcag_level* contrast against *bg_color*.
+
+    Safely returns *fg_color* unchanged if either input is empty, non-string,
+    or not a ``#``-prefixed hex color.
+    """
+    if not fg_color or not bg_color or not isinstance(fg_color, str) or not isinstance(bg_color, str):
+        return fg_color
+    bg_base, _ = _split_hex_opacity(bg_color)
+    if not (fg_color.startswith("#") and bg_base and bg_base.startswith("#")):
+        return fg_color
+    return (
+        get_highest_contrast_color(
+            fg_color,
+            bg_base,
+            target="foreground",
+            wcag_level=wcag_level,
+            color_debug=color_debug,
+        )
+        or fg_color
+    )
+
+
+def ensure_contrast_bg(
+    fg_color: str,
+    bg_color: str,
+    *,
+    wcag_level: float = 4.5,
+    color_debug: bool = False,
+) -> str:
+    """Adjust *bg_color* so *fg_color* meets *wcag_level* contrast against it.
+
+    Safely returns *bg_color* unchanged if either input is empty, non-string,
+    or not a ``#``-prefixed hex color.
+    """
+    if not fg_color or not bg_color or not isinstance(fg_color, str) or not isinstance(bg_color, str):
+        return bg_color
+    fg_base, _ = _split_hex_opacity(fg_color)
+    if not (fg_base and fg_base.startswith("#") and bg_color.startswith("#")):
+        return bg_color
+    return (
+        get_highest_contrast_color(
+            fg_base,
+            bg_color,
+            target="background",
+            wcag_level=wcag_level,
+            color_debug=color_debug,
+        )
+        or bg_color
+    )
+
+
+def ensure_contrast_fg_multi(
+    fg_color: str,
+    bg_colors: Sequence[str],
+    *,
+    wcag_level: float = 4.5,
+    color_debug: bool = False,
+) -> str:
+    """Adjust *fg_color* until it meets *wcag_level* against every background in *bg_colors*."""
+    if not fg_color or not isinstance(fg_color, str) or not fg_color.startswith("#"):
+        return fg_color
+    valid_bgs: list[str] = []
+    for bg in bg_colors:
+        if not bg or not isinstance(bg, str):
+            continue
+        bg_base, _ = _split_hex_opacity(bg)
+        if bg_base and bg_base.startswith("#"):
+            valid_bgs.append(bg_base)
+    if not valid_bgs or all(get_contrast_ratio(fg_color, bg) >= wcag_level for bg in valid_bgs):
+        return fg_color
+
+    preferred_dir = -1 if _get_luminance(valid_bgs[0]) > _MIDDLE_GRAY_LUMINANCE else 1
+    candidate: Optional[str] = None
+    for direction in (preferred_dir, -preferred_dir):
+        for step in range(1, 101):
+            test = adjust_hex_brightness(fg_color, step * direction)
+            if test and all(get_contrast_ratio(test, bg) >= wcag_level for bg in valid_bgs):
+                candidate = test
+                break
+        if candidate is not None:
+            break
+
+    if candidate is None:
+        dark_min = min(get_contrast_ratio("#000000", bg) for bg in valid_bgs)
+        light_min = min(get_contrast_ratio("#FFFFFF", bg) for bg in valid_bgs)
+        base = "#000000" if dark_min >= light_min else "#FFFFFF"
+        alpha = _extract_alpha(fg_color)
+        candidate = f"{base}{alpha}" if alpha else base
+
+    if color_debug and candidate != fg_color:
+        logger.warning(
+            "[Doxtr WCAG] Contrast < %s:1 across %s; adjusted '%s' -> '%s'.",
+            wcag_level,
+            valid_bgs,
+            fg_color,
+            candidate,
+        )
+    return candidate
+
+
 def ensure_palette_wcag(
     palette: dict[str, Any],
     *,
     wcag_level: float = 4.5,
-    background_keys: tuple[str, ...] = ("page", "surface"),
+    background_keys: tuple[str, ...] = ("page", "surface", "surface_alt"),
     foreground_keys: tuple[str, ...] = (
         "primary",
         "secondary",
@@ -876,20 +994,12 @@ def ensure_palette_wcag(
         val = resolved.get(fk)
         if not isinstance(val, str) or not val.startswith("#"):
             continue
-        candidate = val
-        for _ in range(2):
-            for bg in backgrounds:
-                candidate = (
-                    get_highest_contrast_color(
-                        candidate,
-                        bg,
-                        target="foreground",
-                        wcag_level=wcag_level,
-                        color_debug=color_debug,
-                    )
-                    or candidate
-                )
-        resolved[fk] = candidate
+        resolved[fk] = ensure_contrast_fg_multi(
+            val,
+            backgrounds,
+            wcag_level=wcag_level,
+            color_debug=color_debug,
+        )
     return resolved
 
 
@@ -1005,15 +1115,63 @@ def _ensure_contrast_text(
     )
 
 
+_LIGHT_PALETTE_DEFAULTS: dict[str, str] = {
+    "primary": "#183060",
+    "secondary": "#78D8F0",
+    "info": "#60D8F0",
+    "success": "#66D98E",
+    "warning": "#F0A860",
+    "danger": "#E05050",
+    "page": "#FFFFFF",
+    "surface": "#F8FAFC",
+    "surface_alt": "#EEF2F7",
+    "border": "#CBD5E1",
+    "text": "#111827",
+    "text_muted": "#475569",
+}
+
+_DARK_PALETTE_DEFAULTS: dict[str, str] = {
+    "primary": "#78B4F0",
+    "secondary": "#4DB8D8",
+    "info": "#60C8E8",
+    "success": "#5EC882",
+    "warning": "#F0B068",
+    "danger": "#EE7070",
+    "page": "#242424",
+    "surface": "#2D2D2D",
+    "surface_alt": "#363636",
+    "border": "#454545",
+    "text": "#F3F4F6",
+    "text_muted": "#A3A3A3",
+}
+
+_SEMANTIC_ACCENT_KEYS: tuple[str, ...] = (
+    "primary",
+    "secondary",
+    "accent",
+    "info",
+    "success",
+    "warning",
+    "danger",
+)
+
+_TINT_TONE_KEYS: tuple[str, ...] = ("success", "danger", "warning", "info")
+
 _STANDARD_CSS_PALETTE_KEYS: frozenset[str] = frozenset(
     {
         "primary",
         "on_primary",
         "secondary",
+        "on_secondary",
+        "on_accent",
         "info",
+        "on_info",
         "success",
+        "on_success",
         "warning",
+        "on_warning",
         "danger",
+        "on_danger",
         "tint_success",
         "tint_danger",
         "tint_warning",
@@ -1031,6 +1189,204 @@ _STANDARD_CSS_PALETTE_KEYS: frozenset[str] = frozenset(
         "dark",
     }
 )
+
+
+def resolve_wcag_palette(
+    raw_palette: dict[str, Any],
+    *,
+    is_dark: Optional[bool] = None,
+    wcag_level: float = 4.5,
+    color_debug: bool = False,
+) -> dict[str, str]:
+    """Normalize a semantic palette and enforce WCAG contrast across reading surfaces.
+
+    Backfills mode-appropriate surface, border, and typography tokens, checks
+    foregrounds against ``page``, ``surface``, and ``surface_alt``, computes
+    contrast-safe ``on_<semantic>`` foregrounds for filled badges/headers,
+    and derives WCAG-verified ``tint_<tone>`` and ``code_fg``/``code_bg`` pairs.
+    """
+    if is_dark is None:
+        raw_page = raw_palette.get("page")
+        dark_mode = (
+            isinstance(raw_page, str)
+            and raw_page.startswith("#")
+            and _get_luminance(raw_page) < _DARK_PAGE_LUMINANCE_THRESHOLD
+        )
+    else:
+        dark_mode = bool(is_dark)
+
+    defaults = _DARK_PALETTE_DEFAULTS if dark_mode else _LIGHT_PALETTE_DEFAULTS
+    norm: dict[str, Any] = dict(defaults)
+    for k, v in dict(raw_palette).items():
+        if k == "dark" or v is None or v == "":
+            continue
+        norm[str(k)] = v
+    norm.setdefault("accent", norm["primary"])
+    norm.setdefault("link", norm["primary"])
+
+    checked = ensure_palette_wcag(
+        norm,
+        wcag_level=wcag_level,
+        background_keys=("page", "surface", "surface_alt"),
+        color_debug=color_debug,
+    )
+
+    page_bg = str(checked.get("page", defaults["page"]))
+    surface_bg = str(checked.get("surface", defaults["surface"]))
+    checked["text"] = ensure_contrast_fg_multi(
+        str(checked.get("text") or defaults["text"]),
+        (page_bg, surface_bg, str(checked.get("surface_alt", defaults["surface_alt"]))),
+        wcag_level=wcag_level,
+        color_debug=color_debug,
+    )
+    checked["text_muted"] = ensure_contrast_fg_multi(
+        str(checked.get("text_muted") or defaults["text_muted"]),
+        (page_bg, surface_bg, str(checked.get("surface_alt", defaults["surface_alt"]))),
+        wcag_level=wcag_level,
+        color_debug=color_debug,
+    )
+    code_bg = str(checked.get("code_bg") or surface_bg)
+    code_fg = ensure_contrast_fg(
+        str(checked.get("code_fg") or checked["text"]),
+        code_bg,
+        wcag_level=wcag_level,
+        color_debug=color_debug,
+    )
+    checked["code_bg"] = code_bg
+    checked["code_fg"] = code_fg
+
+    for tok in _SEMANTIC_ACCENT_KEYS:
+        tok_bg = str(checked[tok])
+        checked[f"on_{tok}"] = ensure_contrast_fg(
+            page_bg,
+            tok_bg,
+            wcag_level=wcag_level,
+            color_debug=color_debug,
+        )
+
+    tint_fgs = (str(checked["text"]), str(checked["text_muted"]), str(checked["link"]))
+    for tone in _TINT_TONE_KEYS:
+        checked[f"tint_{tone}"] = compute_tinted_surface(
+            str(checked[tone]),
+            page_bg,
+            tint_fgs,
+            wcag_level=wcag_level,
+        )
+
+    return {k: str(v) for k, v in checked.items()}
+
+
+def resolve_container_colors(
+    palette: dict[str, Any],
+    *,
+    bg_key: str = "surface",
+    bg_alt_key: str = "surface_alt",
+    header_bg_key: str = "primary",
+    header_icon_key: Optional[str] = None,
+    border_key: str = "border",
+    is_dark: Optional[bool] = None,
+    wcag_level: float = 4.5,
+    color_debug: bool = False,
+    semantic_keys: tuple[str, ...] = _SEMANTIC_ACCENT_KEYS,
+) -> dict[str, str]:
+    """Compute a complete WCAG-verified color bundle for a UI/document container.
+
+    Guarantees that container body text, muted labels, links, and semantic
+    status/priority text tokens all meet *wcag_level* contrast when rendered on
+    top of the container's background (``bg``), and that header text/icons meet
+    *wcag_level* against ``header_bg``.
+    """
+    norm = resolve_wcag_palette(
+        palette,
+        is_dark=is_dark,
+        wcag_level=wcag_level,
+        color_debug=color_debug,
+    )
+
+    def _pick(key_or_hex: str, fallback: str) -> str:
+        if isinstance(key_or_hex, str) and key_or_hex.startswith("#"):
+            return key_or_hex
+        return str(norm.get(key_or_hex) or fallback)
+
+    page = norm["page"]
+    bg = _pick(bg_key, norm["surface"])
+    bg_alt = _pick(bg_alt_key, norm["surface_alt"])
+    border = _pick(border_key, norm["border"])
+    header_bg = _pick(header_bg_key, norm["primary"])
+
+    # Use page-like contrast text on filled brand headers; use body text on subtle headers.
+    header_candidate = (
+        norm["text"]
+        if (
+            header_bg.startswith("#")
+            and page.startswith("#")
+            and abs(_get_luminance(header_bg) - _get_luminance(page)) < 0.15
+        )
+        else page
+    )
+    header_fg = ensure_contrast_fg(
+        header_candidate,
+        header_bg,
+        wcag_level=wcag_level,
+        color_debug=color_debug,
+    )
+    if header_icon_key:
+        header_icon = ensure_contrast_fg(
+            _pick(header_icon_key, header_fg),
+            header_bg,
+            wcag_level=wcag_level,
+            color_debug=color_debug,
+        )
+    else:
+        header_icon = header_fg
+
+    # Only include bg_alt in multi-surface text checks when both share light/dark polarity.
+    if (
+        bg.startswith("#")
+        and bg_alt.startswith("#")
+        and (_get_luminance(bg) > _MIDDLE_GRAY_LUMINANCE)
+        == (_get_luminance(bg_alt) > _MIDDLE_GRAY_LUMINANCE)
+    ):
+        reading_bgs: tuple[str, ...] = (bg, bg_alt)
+    else:
+        reading_bgs = (bg,)
+
+    result: dict[str, str] = {
+        "page": page,
+        "bg": bg,
+        "bg_alt": bg_alt,
+        "border": border,
+        "header_bg": header_bg,
+        "header_fg": header_fg,
+        "header_icon": header_icon,
+        "text": ensure_contrast_fg_multi(
+            norm["text"], reading_bgs, wcag_level=wcag_level, color_debug=color_debug
+        ),
+        "text_muted": ensure_contrast_fg_multi(
+            norm["text_muted"], reading_bgs, wcag_level=wcag_level, color_debug=color_debug
+        ),
+        "link": ensure_contrast_fg_multi(
+            norm["link"], reading_bgs, wcag_level=wcag_level, color_debug=color_debug
+        ),
+    }
+
+    for tok in semantic_keys:
+        raw_tok = str(norm.get(tok) or norm["primary"])
+        safe_tok = ensure_contrast_fg(
+            raw_tok,
+            bg,
+            wcag_level=wcag_level,
+            color_debug=color_debug,
+        )
+        result[tok] = safe_tok
+        result[f"on_{tok}"] = ensure_contrast_fg(
+            page,
+            safe_tok,
+            wcag_level=wcag_level,
+            color_debug=color_debug,
+        )
+
+    return result
 
 
 def _format_css_font_stack(family_or_stack: str, fallback_stack: str) -> str:
@@ -1055,158 +1411,51 @@ def generate_css_tokens(
     """Generate CSS custom properties using ``light-dark()`` + fallback media queries.
 
     Enforces WCAG contrast across light/dark semantic foreground tokens and
-    code-block tokens against both page and surface backgrounds. Uses
-    ``color-mix(in oklab, ...)`` (never ``in oklch`` with neutrals per
+    code-block tokens against page, surface, and alternate surface backgrounds.
+    Uses ``color-mix(in oklab, ...)`` (never ``in oklch`` with neutrals per
     modern-web-guidance) and maps explicit ``<meta name="color-scheme">`` toggles.
     """
-    lp_raw: dict[str, Any] = {
-        "primary": "#183060",
-        "secondary": "#78D8F0",
-        "info": "#60D8F0",
-        "success": "#66D98E",
-        "warning": "#F0A860",
-        "danger": "#E05050",
-        "page": "#FFFFFF",
-        "surface": "#F8FAFC",
-        "surface_alt": "#EEF2F7",
-        "border": "#CBD5E1",
-        "text": "#111827",
-        "text_muted": "#475569",
-    }
-    dp_raw: dict[str, Any] = {
-        "primary": "#78B4F0",
-        "secondary": "#4DB8D8",
-        "info": "#60C8E8",
-        "success": "#5EC882",
-        "warning": "#F0B068",
-        "danger": "#EE7070",
-        "page": "#242424",
-        "surface": "#2D2D2D",
-        "surface_alt": "#363636",
-        "border": "#454545",
-        "text": "#F3F4F6",
-        "text_muted": "#A3A3A3",
-    }
-    for k, v in dict(light_palette).items():
-        if v is not None:
-            lp_raw[k] = v
-    for k, v in dict(dark_palette).items():
-        if v is not None:
-            dp_raw[k] = v
-    lp_raw.setdefault("accent", lp_raw["primary"])
-    dp_raw.setdefault("accent", dp_raw["primary"])
-
-    lp = ensure_palette_wcag(lp_raw, wcag_level=wcag_level, color_debug=wcag_color_debug)
-    dp = ensure_palette_wcag(dp_raw, wcag_level=wcag_level, color_debug=wcag_color_debug)
-
-    l_bg = str(lp.get("page", "#FFFFFF"))
-    d_bg = str(dp.get("page", "#242424"))
-    l_code_bg = str(lp.get("code_bg") or lp.get("surface", "#F8FAFC"))
-    d_code_bg = str(dp.get("code_bg") or dp.get("surface", "#2D2D2D"))
-    l_txt = _ensure_contrast_text(
-        l_bg, lp.get("text"), fallback_dark=False, wcag_level=wcag_level, color_debug=wcag_color_debug
-    )
-    d_txt = _ensure_contrast_text(
-        d_bg, dp.get("text"), fallback_dark=True, wcag_level=wcag_level, color_debug=wcag_color_debug
-    )
-    l_code_fg = _ensure_contrast_text(
-        l_code_bg,
-        lp.get("code_fg") or l_txt,
-        fallback_dark=False,
+    lp = resolve_wcag_palette(
+        dict(light_palette),
+        is_dark=False,
         wcag_level=wcag_level,
         color_debug=wcag_color_debug,
     )
-    d_code_fg = _ensure_contrast_text(
-        d_code_bg,
-        dp.get("code_fg") or d_txt,
-        fallback_dark=True,
+    dp = resolve_wcag_palette(
+        dict(dark_palette),
+        is_dark=True,
         wcag_level=wcag_level,
         color_debug=wcag_color_debug,
-    )
-    l_link = str(lp.get("link") or lp["primary"])
-    d_link = str(dp.get("link") or dp["primary"])
-    l_on_primary = (
-        get_highest_contrast_color(
-            l_bg,
-            str(lp["primary"]),
-            target="foreground",
-            wcag_level=wcag_level,
-            color_debug=wcag_color_debug,
-        )
-        or l_bg
-    )
-    d_on_primary = (
-        get_highest_contrast_color(
-            d_bg,
-            str(dp["primary"]),
-            target="foreground",
-            wcag_level=wcag_level,
-            color_debug=wcag_color_debug,
-        )
-        or d_bg
-    )
-    l_tint_success = compute_tinted_surface(
-        str(lp["success"]), l_bg, (l_txt, l_link), wcag_level=wcag_level
-    )
-    d_tint_success = compute_tinted_surface(
-        str(dp["success"]), d_bg, (d_txt, d_link), wcag_level=wcag_level
-    )
-    l_tint_danger = compute_tinted_surface(
-        str(lp["danger"]), l_bg, (l_txt, l_link), wcag_level=wcag_level
-    )
-    d_tint_danger = compute_tinted_surface(
-        str(dp["danger"]), d_bg, (d_txt, d_link), wcag_level=wcag_level
-    )
-    l_tint_warning = compute_tinted_surface(
-        str(lp["warning"]), l_bg, (l_txt, l_link), wcag_level=wcag_level
-    )
-    d_tint_warning = compute_tinted_surface(
-        str(dp["warning"]), d_bg, (d_txt, d_link), wcag_level=wcag_level
-    )
-    l_tint_info = compute_tinted_surface(
-        str(lp["info"]), l_bg, (l_txt, l_link), wcag_level=wcag_level
-    )
-    d_tint_info = compute_tinted_surface(
-        str(dp["info"]), d_bg, (d_txt, d_link), wcag_level=wcag_level
     )
 
     pairs: dict[str, tuple[str, str]] = {
-        "primary": (str(lp["primary"]), str(dp["primary"])),
-        "on-primary": (l_on_primary, d_on_primary),
-        "secondary": (str(lp["secondary"]), str(dp["secondary"])),
-        "info": (str(lp["info"]), str(dp["info"])),
-        "success": (str(lp["success"]), str(dp["success"])),
-        "warning": (str(lp["warning"]), str(dp["warning"])),
-        "danger": (str(lp["danger"]), str(dp["danger"])),
-        "tint-success": (l_tint_success, d_tint_success),
-        "tint-danger": (l_tint_danger, d_tint_danger),
-        "tint-warning": (l_tint_warning, d_tint_warning),
-        "tint-info": (l_tint_info, d_tint_info),
-        "bg": (l_bg, d_bg),
-        "text": (l_txt, d_txt),
-        "text-muted": (
-            _ensure_contrast_text(
-                l_bg,
-                lp.get("text_muted"),
-                fallback_dark=False,
-                wcag_level=wcag_level,
-                color_debug=wcag_color_debug,
-            ),
-            _ensure_contrast_text(
-                d_bg,
-                dp.get("text_muted"),
-                fallback_dark=True,
-                wcag_level=wcag_level,
-                color_debug=wcag_color_debug,
-            ),
-        ),
-        "surface": (str(lp["surface"]), str(dp["surface"])),
-        "surface-alt": (str(lp["surface_alt"]), str(dp["surface_alt"])),
-        "border": (str(lp["border"]), str(dp["border"])),
-        "accent": (str(lp["accent"]), str(dp["accent"])),
-        "link": (l_link, d_link),
-        "code-bg": (l_code_bg, d_code_bg),
-        "code-fg": (l_code_fg, d_code_fg),
+        "primary": (lp["primary"], dp["primary"]),
+        "on-primary": (lp["on_primary"], dp["on_primary"]),
+        "secondary": (lp["secondary"], dp["secondary"]),
+        "on-secondary": (lp["on_secondary"], dp["on_secondary"]),
+        "info": (lp["info"], dp["info"]),
+        "on-info": (lp["on_info"], dp["on_info"]),
+        "success": (lp["success"], dp["success"]),
+        "on-success": (lp["on_success"], dp["on_success"]),
+        "warning": (lp["warning"], dp["warning"]),
+        "on-warning": (lp["on_warning"], dp["on_warning"]),
+        "danger": (lp["danger"], dp["danger"]),
+        "on-danger": (lp["on_danger"], dp["on_danger"]),
+        "tint-success": (lp["tint_success"], dp["tint_success"]),
+        "tint-danger": (lp["tint_danger"], dp["tint_danger"]),
+        "tint-warning": (lp["tint_warning"], dp["tint_warning"]),
+        "tint-info": (lp["tint_info"], dp["tint_info"]),
+        "bg": (lp["page"], dp["page"]),
+        "text": (lp["text"], dp["text"]),
+        "text-muted": (lp["text_muted"], dp["text_muted"]),
+        "surface": (lp["surface"], dp["surface"]),
+        "surface-alt": (lp["surface_alt"], dp["surface_alt"]),
+        "border": (lp["border"], dp["border"]),
+        "accent": (lp["accent"], dp["accent"]),
+        "on-accent": (lp["on_accent"], dp["on_accent"]),
+        "link": (lp["link"], dp["link"]),
+        "code-bg": (lp["code_bg"], dp["code_bg"]),
+        "code-fg": (lp["code_fg"], dp["code_fg"]),
     }
     for extra_key in sorted((set(light_palette) | set(dark_palette)) - _STANDARD_CSS_PALETTE_KEYS):
         raw_lv = light_palette.get(extra_key)

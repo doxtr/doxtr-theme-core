@@ -16,6 +16,9 @@ from doxtr_theme_core import (
     compute_tinted_surface,
     enforce_pygments_css_wcag,
     enforce_pygments_latex_wcag,
+    ensure_contrast_bg,
+    ensure_contrast_fg,
+    ensure_contrast_fg_multi,
     ensure_palette_wcag,
     generate_css_tokens,
     get_active_theme,
@@ -27,7 +30,11 @@ from doxtr_theme_core import (
     get_default_icon_path,
     register_brand_theme,
     register_renderer,
+    resolve_active_palette,
     resolve_color,
+    resolve_container_colors,
+    resolve_theme_palettes,
+    resolve_wcag_palette,
     setup_brand_theme,
     sync_color_scheme,
 )
@@ -867,6 +874,12 @@ def test_blend_hex_and_compute_tinted_surface_and_css_tokens() -> None:
             }
             for tok in (
                 "--dd-on-primary",
+                "--dd-on-secondary",
+                "--dd-on-accent",
+                "--dd-on-info",
+                "--dd-on-success",
+                "--dd-on-warning",
+                "--dd-on-danger",
                 "--dd-tint-success",
                 "--dd-tint-danger",
                 "--dd-tint-warning",
@@ -874,7 +887,36 @@ def test_blend_hex_and_compute_tinted_surface_and_css_tokens() -> None:
             ):
                 assert tok in vars_map, f"[{brand}/{mode}] missing {tok}"
 
-            assert get_contrast_ratio(vars_map["--dd-on-primary"], vars_map["--dd-primary"]) >= 4.5
+            for accent_tok in (
+                "primary",
+                "secondary",
+                "accent",
+                "info",
+                "success",
+                "warning",
+                "danger",
+            ):
+                assert (
+                    get_contrast_ratio(
+                        vars_map[f"--dd-on-{accent_tok}"],
+                        vars_map[f"--dd-{accent_tok}"],
+                    )
+                    >= 4.5
+                )
+            for surf_key in ("--dd-bg", "--dd-surface", "--dd-surface-alt"):
+                for fg_key in (
+                    "--dd-primary",
+                    "--dd-secondary",
+                    "--dd-accent",
+                    "--dd-info",
+                    "--dd-success",
+                    "--dd-warning",
+                    "--dd-danger",
+                    "--dd-text",
+                    "--dd-text-muted",
+                    "--dd-link",
+                ):
+                    assert get_contrast_ratio(vars_map[fg_key], vars_map[surf_key]) >= 4.5
             for tint_key in (
                 "--dd-tint-success",
                 "--dd-tint-danger",
@@ -882,4 +924,205 @@ def test_blend_hex_and_compute_tinted_surface_and_css_tokens() -> None:
                 "--dd-tint-info",
             ):
                 assert get_contrast_ratio(vars_map["--dd-text"], vars_map[tint_key]) >= 4.5
+                assert get_contrast_ratio(vars_map["--dd-text-muted"], vars_map[tint_key]) >= 4.5
                 assert get_contrast_ratio(vars_map["--dd-link"], vars_map[tint_key]) >= 4.5
+
+
+def test_dd_tint_operation_and_central_contrast_primitives() -> None:
+    light_pal = {"primary": "#183060", "secondary": "#78D8F0", "page": "#FFFFFF"}
+    dark_pal = {"primary": "#78B4F0", "secondary": "#4DB8D8", "page": "#242424"}
+    cream_pal = {"primary": "#268BD2", "secondary": "#2AA198", "page": "#FDF6E3"}
+
+    assert resolve_color("dd:secondary:tint:15", light_pal, "#FFFFFF", "s", {}, {}, {}, {}) == "#EBF9FD"
+    dark_tint = resolve_color("dd:secondary:tint:15", dark_pal, "#242424", "s", {}, {}, {}, {})
+    assert dark_tint == blend_hex("#4DB8D8", "#242424", 0.15)
+    cream_tint = resolve_color("dd:secondary:tint:15", cream_pal, "#FDF6E3", "s", {}, {}, {}, {})
+    assert cream_tint == blend_hex("#2AA198", "#FDF6E3", 0.15)
+    assert resolve_color("dd:secondary:tint:15", light_pal, "#FFFFFF80", "s", {}, {}, {}, {}) == "#EBF9FD"
+    assert resolve_color("dd:#78D8F080:tint:15", light_pal, "#FFFFFF", "s", {}, {}, {}, {}) == "#EBF9FD80"
+
+    assert ensure_contrast_fg("invalid", "#FFFFFF") == "invalid"
+    assert ensure_contrast_fg("#FFFFFF", "#FFFFFF80") != "#FFFFFF"
+    assert get_contrast_ratio(ensure_contrast_fg("#78D8F0", "#FFFFFF"), "#FFFFFF") >= 4.5
+    assert get_contrast_ratio("#000000", ensure_contrast_bg("#000000", "#111111")) >= 4.5
+
+    multi = ensure_contrast_fg_multi("#C2410C", ("#FFFFFF", "#FAF8FC", "#F2ECF9"), wcag_level=4.5)
+    for bg in ("#FFFFFF", "#FAF8FC", "#F2ECF9"):
+        assert get_contrast_ratio(multi, bg) >= 4.5
+
+
+def test_resolve_wcag_palette_container_colors_and_active_palette(tmp_path: Path) -> None:
+    sample_palettes = [
+        (
+            "core_light",
+            False,
+            DEFAULT_CORE_THEME_SPEC.light.to_semantic_dict(),
+        ),
+        (
+            "core_dark",
+            True,
+            {"primary": "#78B4F0", "secondary": "#4DB8D8", "info": "#60C8E8", "success": "#5EC882", "warning": "#F0B068", "danger": "#EE7070", "page": "#242424"},
+        ),
+        (
+            "aubergine_light",
+            False,
+            {
+                "primary": "#5B21B6",
+                "secondary": "#1D4ED8",
+                "accent": "#C2410C",
+                "info": "#24598F",
+                "success": "#0E8420",
+                "warning": "#CC7900",
+                "danger": "#C7162B",
+                "page": "#FFFFFF",
+                "surface": "#FAF8FC",
+                "surface_alt": "#F2ECF9",
+                "border": "#D5CBE3",
+                "text": "#111318",
+                "text_muted": "#475569",
+                "link": "#1D4ED8",
+            },
+        ),
+        (
+            "aubergine_dark",
+            True,
+            {
+                "primary": "#C4B5FD",
+                "secondary": "#60A5FA",
+                "accent": "#FB923C",
+                "info": "#60A5FA",
+                "success": "#4ADE80",
+                "warning": "#FBBF24",
+                "danger": "#F87171",
+                "page": "#111015",
+                "surface": "#1A1721",
+                "surface_alt": "#241F2E",
+                "border": "#362F45",
+                "text": "#F3F1F8",
+                "text_muted": "#B6AFC7",
+                "link": "#60A5FA",
+            },
+        ),
+        (
+            "solarized_light",
+            False,
+            {
+                "primary": "#268BD2",
+                "secondary": "#2AA198",
+                "accent": "#CB4B16",
+                "info": "#6C71C4",
+                "success": "#859900",
+                "warning": "#B58900",
+                "danger": "#DC322F",
+                "page": "#FDF6E3",
+                "surface": "#EEE8D5",
+                "surface_alt": "#FDF6E3",
+                "border": "#93A1A1",
+                "text": "#657B83",
+                "text_muted": "#586E75",
+            },
+        ),
+        (
+            "solarized_dark",
+            True,
+            {
+                "primary": "#268BD2",
+                "secondary": "#2AA198",
+                "accent": "#CB4B16",
+                "info": "#6C71C4",
+                "success": "#859900",
+                "warning": "#B58900",
+                "danger": "#DC322F",
+                "page": "#002B36",
+                "surface": "#073642",
+                "surface_alt": "#002B36",
+                "border": "#586E75",
+                "text": "#839496",
+                "text_muted": "#93A1A1",
+            },
+        ),
+    ]
+
+    for label, is_dark, raw in sample_palettes:
+        pal = resolve_wcag_palette(raw, is_dark=is_dark, wcag_level=4.5)
+        for bg_key in ("page", "surface", "surface_alt"):
+            for fg_key in ("primary", "secondary", "accent", "info", "success", "warning", "danger", "text", "text_muted", "link"):
+                assert get_contrast_ratio(pal[fg_key], pal[bg_key]) >= 4.5, f"{label}: {fg_key} on {bg_key}"
+        assert get_contrast_ratio(pal["code_fg"], pal["code_bg"]) >= 4.5
+
+        for header_bg_key in ("primary", "surface_alt"):
+            box = resolve_container_colors(
+                raw,
+                bg_key="surface",
+                bg_alt_key="surface_alt",
+                header_bg_key=header_bg_key,
+                header_icon_key="accent",
+                is_dark=is_dark,
+                wcag_level=4.5,
+            )
+            assert get_contrast_ratio(box["header_fg"], box["header_bg"]) >= 4.5, f"{label}/{header_bg_key}"
+            assert get_contrast_ratio(box["header_icon"], box["header_bg"]) >= 4.5, f"{label}/{header_bg_key}"
+            for fg_k in ("text", "text_muted", "link", "primary", "secondary", "accent", "info", "success", "warning", "danger"):
+                assert get_contrast_ratio(box[fg_k], box["bg"]) >= 4.5, f"{label}/{header_bg_key}: {fg_k} on bg"
+            for tok in ("primary", "secondary", "accent", "info", "success", "warning", "danger"):
+                assert get_contrast_ratio(box[f"on_{tok}"], box[tok]) >= 4.5, f"{label}: on_{tok}"
+
+        # Custom dark container background inside light/dark palette
+        custom_box = resolve_container_colors(
+            raw,
+            bg_key="#1E293B",
+            header_bg_key="#334155",
+            is_dark=is_dark,
+            wcag_level=4.5,
+        )
+        assert get_contrast_ratio(custom_box["text"], "#1E293B") >= 4.5
+        assert get_contrast_ratio(custom_box["header_fg"], "#334155") >= 4.5
+
+    # Active palette & adapted palette preservation
+    cfg = SimpleNamespace(
+        doxtr_color_scheme="dark",
+        doxtr_dark_mode=False,
+        doxtr_semantic_palette={"primary": "#5B21B6", "dark": {"primary": "#C4B5FD", "page": "#111015"}},
+        doxtr_dark_semantic_palette={},
+        doxtr_theme_defaults={},
+        doxtr_wcag_level=4.5,
+        doxtr_wcag_color_debug=False,
+        doxtr_active_semantic_palette={"primary": "#C4B5FD", "surface": "#252030", "page": "#191620"},
+    )
+    spec, l_pal, d_pal, wcag_l, _dbg, scheme = resolve_theme_palettes(cfg)
+    assert spec.name == "core"
+    assert scheme == "dark"
+    assert wcag_l == 4.5
+    assert l_pal["primary"] == "#5B21B6"
+    assert d_pal["page"] == "#111015"
+    active_pal, active_dark, _, _ = resolve_active_palette(cfg)
+    assert active_dark is True
+    assert active_pal["surface"] == "#252030"
+    assert active_pal["page"] == "#191620"
+    explicit_light, exp_dark, _, _ = resolve_active_palette(cfg, mode="light")
+    assert exp_dark is False
+    assert explicit_light["primary"] == "#5B21B6"
+
+    # get_dark_mode_context derives text_color from WCAG-checked palette when
+    # doxtr_dark_text_color is unset (e.g., HTML/EPUB builds without PDF core).
+    html_dark_cfg = SimpleNamespace(
+        doxtr_color_scheme="dark",
+        doxtr_dark_mode=True,
+        doxtr_dark_mode_strategy_resolved="invert",
+        doxtr_wcag_level=4.5,
+        doxtr_wcag_color_debug=False,
+        doxtr_dark_semantic_palette={
+            "page": "#111015",
+            "surface": "#1A1721",
+            "primary": "#4A1D96",  # intentionally too dark on #111015
+            "text": "#555566",  # intentionally too dark on #111015
+        },
+        doxtr_dark_text_color=None,
+    )
+    dark_ctx = get_dark_mode_context(html_dark_cfg)
+    assert dark_ctx["active"] is True
+    assert dark_ctx["wcag_level"] == 4.5
+    assert dark_ctx["palette"] is not None
+    assert dark_ctx["text_color"] == dark_ctx["palette"]["text"]
+    assert get_contrast_ratio(dark_ctx["text_color"], dark_ctx["page_color"]) >= 4.5
+    assert get_contrast_ratio(dark_ctx["palette"]["primary"], dark_ctx["page_color"]) >= 4.5

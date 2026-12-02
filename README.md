@@ -65,3 +65,17 @@ doxtr_semantic_palette = {
 ```
 
 Or share a reusable `ThemeSpec` brand (such as `doxtr_theme_aubergine`) while picking different layouts per format (`html_theme = "doxtr_core"`, `extensions = ["doxtr_theme_aubergine", "doxtr_pdf_theme_core"]`).
+
+## Preview
+
+Rendered from [doxamples](https://github.com/doxtr/doxamples) with draft stamps enabled on PDF outputs.
+
+| Light Mode | Dark Mode |
+| --- | --- |
+| ![Core HTML Light](previews/doxamples-core-html-light.png) | ![Core HTML Dark](previews/doxamples-core-html-dark.png) |
+| ![Core EPUB Light](previews/doxamples-core-epub-light.png) | ![Core EPUB Dark](previews/doxamples-core-epub-dark.png) |
+
+- **PDF (Light):** [`previews/doxamples-core-light.pdf`](previews/doxamples-core-light.pdf)
+- **PDF (Dark):** [`previews/doxamples-core-dark.pdf`](previews/doxamples-core-dark.pdf)
+- **EPUB3 (Auto light/dark):** [`previews/doxamples-core.epub`](previews/doxamples-core.epub)
+

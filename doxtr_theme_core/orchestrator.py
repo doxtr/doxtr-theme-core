@@ -11,7 +11,13 @@ from typing import Any, Optional
 
 from sphinx.util import logging
 
-from .colors import compute_dark_palette, deep_update
+from .colors import (
+    DOXTR_SEMANTIC_PALETTE,
+    DOXTR_SEMANTIC_PALETTE_DARK_DEFAULTS,
+    compute_dark_palette,
+    deep_update,
+    resolve_wcag_palette,
+)
 from .darkmode import sync_color_scheme
 from .spec import DEFAULT_CORE_THEME_SPEC, ThemeRegistry, ThemeSpec
 
@@ -540,6 +546,9 @@ def apply_brand_to_config(app: Any, config: Any) -> None:
     # downstream consumers (doxtr-roadmap, doxtr-music) preserve user-vs-core
     # precedence, while publishing resolved & brand tiers cleanly.
     config.doxtr_resolved_semantic_palette = {**merged_light, "dark": merged_dark}
+    config.doxtr_active_semantic_palette = copy.deepcopy(
+        merged_dark if bool(getattr(config, "doxtr_dark_mode", False)) else merged_light
+    )
     existing_dark = getattr(config, "doxtr_dark_semantic_palette", None)
     auto_dark = getattr(config, "_doxtr_auto_dark_palette", None)
     user_dark_flag = getattr(config, "_doxtr_user_dark_palette", None)
@@ -647,3 +656,138 @@ def _ensure_brand_applied(app: Any) -> None:
         or getattr(app, "_doxtr_applied_brand", None) != active.name
     ):
         apply_brand_to_config(app, app.config)
+
+
+def resolve_theme_palettes(
+    config: Any,
+    *,
+    wcag_level: Optional[float] = None,
+    color_debug: Optional[bool] = None,
+) -> tuple[ThemeSpec, dict[str, str], dict[str, str], float, bool, str]:
+    """Resolve WCAG-checked light/dark palettes, threshold, and scheme from Sphinx config."""
+    try:
+        sync_color_scheme(config)
+    except AttributeError:
+        pass
+    spec = get_active_theme(config) or DEFAULT_CORE_THEME_SPEC
+
+    theme_defaults = getattr(config, "doxtr_theme_defaults", {}) or {}
+    theme_pal_raw = (
+        theme_defaults.get("semantic_palette", {})
+        if isinstance(theme_defaults, dict)
+        else {}
+    ) or {}
+    theme_dark = (
+        dict(theme_pal_raw.get("dark", {}))
+        if isinstance(theme_pal_raw.get("dark"), dict)
+        else {}
+    )
+    theme_light = {k: v for k, v in theme_pal_raw.items() if k != "dark"}
+
+    user_pal_raw = dict(getattr(config, "doxtr_semantic_palette", {}) or {})
+    user_dark = (
+        dict(user_pal_raw.get("dark", {}))
+        if isinstance(user_pal_raw.get("dark"), dict)
+        else {}
+    )
+    user_light = {k: v for k, v in user_pal_raw.items() if k != "dark"}
+
+    light_base = spec.light.to_semantic_dict() if spec.light else dict(DOXTR_SEMANTIC_PALETTE)
+    light_merged = deep_update(
+        deep_update(copy.deepcopy(light_base), copy.deepcopy(theme_light)),
+        copy.deepcopy(user_light),
+    )
+
+    dark_base = (
+        spec.dark.to_semantic_dict()
+        if spec.dark is not None
+        else dict(DOXTR_SEMANTIC_PALETTE_DARK_DEFAULTS)
+    )
+    extra_dark = dict(getattr(config, "doxtr_dark_semantic_palette", {}) or {})
+    strategy = str(getattr(config, "doxtr_dark_mode_strategy", spec.dark_strategy) or "auto")
+    dark_overrides = deep_update(
+        copy.deepcopy(dark_base),
+        deep_update(
+            copy.deepcopy(theme_dark),
+            deep_update(copy.deepcopy(user_dark), copy.deepcopy(extra_dark)),
+        ),
+    )
+    dark_merged = compute_dark_palette(light_merged, dark_overrides, strategy=strategy)
+
+    if wcag_level is not None:
+        eff_wcag = float(wcag_level)
+    else:
+        raw_wcag = (
+            getattr(config, "_doxtr_resolved_wcag_level", None)
+            or getattr(config, "doxtr_wcag_level", None)
+            or getattr(spec, "wcag_level", 4.5)
+            or 4.5
+        )
+        eff_wcag = float(raw_wcag)
+    eff_debug = bool(
+        color_debug
+        if color_debug is not None
+        else getattr(config, "doxtr_wcag_color_debug", False)
+    )
+
+    light_checked = resolve_wcag_palette(
+        light_merged, is_dark=False, wcag_level=eff_wcag, color_debug=eff_debug
+    )
+    dark_checked = resolve_wcag_palette(
+        dark_merged, is_dark=True, wcag_level=eff_wcag, color_debug=eff_debug
+    )
+
+    raw_scheme = str(getattr(config, "doxtr_color_scheme", "auto") or "auto").strip().lower()
+    if raw_scheme == "dark" or bool(getattr(config, "doxtr_dark_mode", False)):
+        scheme = "dark"
+    elif raw_scheme == "light":
+        scheme = "light"
+    else:
+        scheme = "auto"
+
+    return spec, light_checked, dark_checked, eff_wcag, eff_debug, scheme
+
+
+def resolve_active_palette(
+    config: Any,
+    *,
+    mode: Optional[str] = None,
+    wcag_level: Optional[float] = None,
+    color_debug: Optional[bool] = None,
+) -> tuple[dict[str, str], bool, float, bool]:
+    """Return ``(wcag_palette, is_dark, wcag_level, color_debug)`` for *config*.
+
+    Honors an already-published ``config.doxtr_active_semantic_palette`` (which
+    preserves page adaptation in PDF builds) when *mode* is None.
+    """
+    _spec, light_checked, dark_checked, eff_wcag, eff_debug, scheme = resolve_theme_palettes(
+        config,
+        wcag_level=wcag_level,
+        color_debug=color_debug,
+    )
+    if mode is not None:
+        is_dark = str(mode).strip().lower() == "dark"
+    else:
+        is_dark = scheme == "dark"
+
+    if mode is None:
+        active_raw = getattr(config, "doxtr_active_semantic_palette", None)
+        if isinstance(active_raw, dict) and active_raw:
+            return (
+                resolve_wcag_palette(
+                    active_raw,
+                    is_dark=is_dark,
+                    wcag_level=eff_wcag,
+                    color_debug=eff_debug,
+                ),
+                is_dark,
+                eff_wcag,
+                eff_debug,
+            )
+
+    return (
+        copy.deepcopy(dark_checked if is_dark else light_checked),
+        is_dark,
+        eff_wcag,
+        eff_debug,
+    )

@@ -32,6 +32,9 @@ from .colors import (
     deep_update,
     enforce_pygments_css_wcag,
     enforce_pygments_latex_wcag,
+    ensure_contrast_bg,
+    ensure_contrast_fg,
+    ensure_contrast_fg_multi,
     ensure_palette_wcag,
     generate_css_tokens,
     get_contrast_ratio,
@@ -44,6 +47,8 @@ from .colors import (
     register_color_operation,
     resolve_all_colors,
     resolve_color,
+    resolve_container_colors,
+    resolve_wcag_palette,
     to_bool,
 )
 from .dark_file_swap import (
@@ -93,6 +98,8 @@ from .orchestrator import (
     list_brand_themes,
     register_brand_theme,
     register_renderer,
+    resolve_active_palette,
+    resolve_theme_palettes,
     setup_brand_theme,
 )
 from .spec import (
@@ -105,7 +112,7 @@ from .spec import (
     ThemeSpec,
 )
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 
 __all__ = [
     "__version__",
@@ -125,7 +132,14 @@ __all__ = [
     "DOXTR_SEMANTIC_PALETTE",
     "DOXTR_SEMANTIC_PALETTE_DARK_DEFAULTS",
     "compute_dark_palette",
+    "ensure_contrast_fg",
+    "ensure_contrast_bg",
+    "ensure_contrast_fg_multi",
     "ensure_palette_wcag",
+    "resolve_wcag_palette",
+    "resolve_container_colors",
+    "resolve_theme_palettes",
+    "resolve_active_palette",
     "enforce_pygments_css_wcag",
     "enforce_pygments_latex_wcag",
     "generate_css_tokens",
@@ -215,6 +229,7 @@ def setup(app: Any) -> dict[str, Any]:
     add_config_value_if_missing(app, "doxtr_semantic_palette", {}, "env")
     add_config_value_if_missing(app, "doxtr_dark_semantic_palette", {}, "env")
     add_config_value_if_missing(app, "doxtr_resolved_semantic_palette", {}, "env")
+    add_config_value_if_missing(app, "doxtr_active_semantic_palette", {}, "env")
     add_config_value_if_missing(app, "doxtr_theme_brand", None, "env")
     add_config_value_if_missing(app, "doxtr_active_brand", None, "env")
     add_config_value_if_missing(app, "doxtr_theme_spec", None, "env")
