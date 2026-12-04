@@ -1126,3 +1126,138 @@ def test_resolve_wcag_palette_container_colors_and_active_palette(tmp_path: Path
     assert dark_ctx["text_color"] == dark_ctx["palette"]["text"]
     assert get_contrast_ratio(dark_ctx["text_color"], dark_ctx["page_color"]) >= 4.5
     assert get_contrast_ratio(dark_ctx["palette"]["primary"], dark_ctx["page_color"]) >= 4.5
+
+
+def test_extra_faces_variable_discovery_dedup_and_unbundled_css_check(tmp_path: Path) -> None:
+    import shutil
+    from types import SimpleNamespace
+    from doxtr_theme_core import (
+        FontSpec,
+        ThemeSpec,
+        collect_font_files,
+        collect_theme_fonts,
+        discover_fonts_in_dir,
+        find_unbundled_css_fonts,
+        generate_css_font_faces,
+        parse_css_font_families,
+        validate_font_files,
+    )
+
+    fdir = tmp_path / "fonts"
+    fdir.mkdir()
+    for fname in (
+        "CustomSans-Light.ttf",
+        "CustomSans-Regular.ttf",
+        "CustomSans-Bold.ttf",
+        "CustomSans-Italic.ttf",
+        "CustomSans-BoldItalic.ttf",
+        "CustomSans-Extra.woff2",
+    ):
+        (fdir / fname).write_bytes(b"FONT")
+
+    spec_bundled = ThemeSpec(
+        name="custom_bundled",
+        fonts=FontSpec(
+            css_body_stack="'Custom Sans', system-ui, sans-serif",
+            css_heading_stack="'Custom Sans', sans-serif",
+            css_mono_stack="ui-monospace, monospace",
+            registered_families={
+                "Custom Sans": {
+                    "dir": str(fdir),
+                    "upright": "CustomSans-Regular.ttf",
+                    "bold": "CustomSans-Bold.ttf",
+                    "italic": "CustomSans-Italic.ttf",
+                    "bold_italic": "CustomSans-BoldItalic.ttf",
+                    "extra_faces": [
+                        {"file": "CustomSans-Light.ttf", "weight": 300, "style": "normal"},
+                        {"file": "CustomSans-Extra.woff2", "weight": 600, "style": "normal"},
+                    ],
+                }
+            },
+        ),
+    )
+    reg = collect_theme_fonts(SimpleNamespace(doxtr_fonts={}), confdir=tmp_path, spec=spec_bundled)
+    files = collect_font_files(reg)
+    assert len(files) == 6
+    validate_font_files(reg)
+
+    css_all = generate_css_font_faces(reg, url_prefix="fonts/")
+    assert "font-weight: 300;" in css_all
+    assert "CustomSans-Extra.woff2" in css_all
+    assert "format('woff2')" in css_all
+
+    css_epub = generate_css_font_faces(reg, url_prefix="fonts/", allowed_extensions={".ttf", ".otf", ".woff"})
+    assert "CustomSans-Light.ttf" in css_epub
+    assert "CustomSans-Extra.woff2" not in css_epub
+
+    assert parse_css_font_families("'Ubuntu', \"Segoe UI\", sans-serif") == [
+        "Ubuntu",
+        "Segoe UI",
+        "sans-serif",
+    ]
+    assert find_unbundled_css_fonts(spec_bundled, reg) == []
+
+    spec_unbundled = ThemeSpec(
+        name="unbundled_brand",
+        fonts=FontSpec(
+            css_body_stack="'Brand Missing Sans', sans-serif",
+            css_heading_stack="'Brand Missing Heading', system-ui, sans-serif",
+            css_mono_stack="ui-monospace, monospace",
+            heading_fonts={"part": "Brand Missing Display"},
+        ),
+    )
+    assert find_unbundled_css_fonts(spec_unbundled, []) == [
+        "Brand Missing Sans",
+        "Brand Missing Heading",
+        "Brand Missing Display",
+    ]
+
+    # Variable font pairing + registered_families dedup when system fonts exist
+    var_src = Path("/usr/share/fonts/truetype/custom/ubuntusans")
+    if var_src.is_dir():
+        var_dir = tmp_path / "var_fonts"
+        var_dir.mkdir()
+        for ttf in var_src.glob("*.ttf"):
+            shutil.copy2(ttf, var_dir / ttf.name)
+        discovered_var = discover_fonts_in_dir(var_dir)
+        assert len(discovered_var) == 1
+        v_entry = discovered_var[0]
+        assert v_entry["name"] == "Ubuntu Sans"
+        assert v_entry["variable"] is True
+        assert v_entry["upright"] == "UbuntuSans[wdth,wght].ttf"
+        assert v_entry["italic"] == "UbuntuSans-Italic[wdth,wght].ttf"
+        v_css = generate_css_font_faces([v_entry])
+        assert "font-weight: 100 800;" in v_css
+        assert "font-style: italic;" in v_css
+
+    static_src = Path("/usr/share/fonts/truetype/custom/ubuntu")
+    if static_src.is_dir():
+        st_dir = tmp_path / "st_fonts"
+        st_dir.mkdir()
+        for ttf in static_src.glob("Ubuntu-*.ttf"):
+            shutil.copy2(ttf, st_dir / ttf.name)
+        spec_st = ThemeSpec(
+            name="dedup_test",
+            fonts=FontSpec(
+                css_body_stack="'Ubuntu', sans-serif",
+                fonts_dirs=(str(st_dir),),
+                registered_families={
+                    "Ubuntu": {
+                        "dir": str(st_dir),
+                        "upright": "Ubuntu-Regular.ttf",
+                        "bold": "Ubuntu-Bold.ttf",
+                        "italic": "Ubuntu-Italic.ttf",
+                        "bold_italic": "Ubuntu-BoldItalic.ttf",
+                        "extra_faces": [
+                            {"file": "Ubuntu-Light.ttf", "weight": 300, "style": "normal"},
+                            {"file": "Ubuntu-LightItalic.ttf", "weight": 300, "style": "italic"},
+                            {"file": "Ubuntu-Medium.ttf", "weight": 500, "style": "normal"},
+                            {"file": "Ubuntu-MediumItalic.ttf", "weight": 500, "style": "italic"},
+                        ],
+                    }
+                },
+            ),
+        )
+        deduped = collect_theme_fonts(SimpleNamespace(doxtr_fonts={}), spec=spec_st)
+        assert [e["name"] for e in deduped] == ["Ubuntu"]
+        assert len(collect_font_files(deduped)) == 8

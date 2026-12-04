@@ -72,7 +72,7 @@ class FontSpec:
     css_heading_stack: str = "system-ui, -apple-system, 'Segoe UI', sans-serif"
     css_mono_stack: str = "ui-monospace, 'Cascadia Mono', 'SFMono-Regular', monospace"
     fonts_dirs: tuple[str, ...] = ()
-    registered_families: dict[str, dict[str, str]] = field(default_factory=dict)
+    registered_families: dict[str, dict[str, Any]] = field(default_factory=dict)
     heading_fonts: dict[str, str] = field(default_factory=dict)
 
 

@@ -71,15 +71,18 @@ from .directives import (
     StyleBoxHtmlPostTransform,
 )
 from .fonts import (
+    SYSTEM_CSS_FONTS,
     VALID_FONT_KEYS,
     auto_discover_fonts,
     collect_font_files,
     collect_theme_fonts,
     discover_fonts_in_dir,
+    find_unbundled_css_fonts,
     generate_css_font_faces,
     generate_font_features,
     get_registered_fonts,
     inject_font_features,
+    parse_css_font_families,
     process_user_font_config,
     register_font_discoverer,
     register_font_families,
@@ -112,7 +115,7 @@ from .spec import (
     ThemeSpec,
 )
 
-__version__ = "0.5.1"
+__version__ = "0.5.2"
 
 __all__ = [
     "__version__",
@@ -182,6 +185,9 @@ __all__ = [
     "collect_theme_fonts",
     "collect_font_files",
     "validate_font_files",
+    "parse_css_font_families",
+    "find_unbundled_css_fonts",
+    "SYSTEM_CSS_FONTS",
     "VALID_FONT_KEYS",
     "StyleBoxDirective",
     "StyleBoxHtmlPostTransform",
