@@ -51,6 +51,20 @@ from .colors import (
     resolve_wcag_palette,
     to_bool,
 )
+from .confluence import (
+    CONFLUENCE_BUILDERS,
+    ConfluenceCapabilities,
+    PlantUMLConfluencePostTransform,
+    build_d2_confluence_macro,
+    build_drawio_confluence_macro,
+    build_plantuml_confluence_macro,
+    convert_plantuml_node_for_confluence,
+    copy_image_attributes,
+    detect_confluence_capabilities,
+    escape_cdata,
+    prepare_standalone_svg,
+    write_confluence_svg_asset,
+)
 from .dark_file_swap import (
     DARK_FILE_SWAP_DIRECTIVES_DEFAULT,
     DARK_FILE_SWAP_EXTENSIONS_DEFAULT,
@@ -120,7 +134,7 @@ from .spec import (
     ThemeSpec,
 )
 
-__version__ = "0.6.1"
+__version__ = "0.7.0"
 
 __all__ = [
     "__version__",
@@ -198,6 +212,18 @@ __all__ = [
     "StyleBoxDirective",
     "StyleBoxHtmlPostTransform",
     "StyleBoxConfluencePostTransform",
+    "CONFLUENCE_BUILDERS",
+    "ConfluenceCapabilities",
+    "PlantUMLConfluencePostTransform",
+    "detect_confluence_capabilities",
+    "build_plantuml_confluence_macro",
+    "build_drawio_confluence_macro",
+    "build_d2_confluence_macro",
+    "convert_plantuml_node_for_confluence",
+    "copy_image_attributes",
+    "escape_cdata",
+    "prepare_standalone_svg",
+    "write_confluence_svg_asset",
     "CORE_AI_STYLE_GUIDANCE",
     "format_brand_guidance",
     "get_ai_style_guidance",
@@ -218,14 +244,21 @@ __all__ = [
 
 
 def add_config_value_if_missing(
-    app: Any, name: str, default: Any, rebuild: str = "env"
+    app: Any,
+    name: str,
+    default: Any,
+    rebuild: str = "env",
+    types: Any = (),
 ) -> None:
     """Register a Sphinx config value only if not already registered."""
     values = getattr(getattr(app, "config", None), "values", None)
     if isinstance(values, dict) and name in values:
         return
     try:
-        app.add_config_value(name, default, rebuild)
+        if types:
+            app.add_config_value(name, default, rebuild, types=types)
+        else:
+            app.add_config_value(name, default, rebuild)
     except Exception:
         pass
 
@@ -235,6 +268,7 @@ def setup(app: Any) -> dict[str, Any]:
     app.add_directive("stylebox", StyleBoxDirective)
     app.add_post_transform(StyleBoxHtmlPostTransform)
     app.add_post_transform(StyleBoxConfluencePostTransform)
+    app.add_post_transform(PlantUMLConfluencePostTransform)
 
     add_config_value_if_missing(app, "doxtr_color_scheme", "auto", "env")
     add_config_value_if_missing(app, "doxtr_dark_mode", False, "env")
@@ -265,6 +299,9 @@ def setup(app: Any) -> dict[str, Any]:
     add_config_value_if_missing(app, "doxtr_wcag_level", 4.5, "env")
     add_config_value_if_missing(app, "doxtr_pygments_wcag_level", None, "env")
     add_config_value_if_missing(app, "doxtr_wcag_color_debug", False, "env")
+    add_config_value_if_missing(app, "doxtr_confluence_plugins", {}, "env")
+    add_config_value_if_missing(app, "doxtr_confluence_detect_plugins", True, "env")
+    add_config_value_if_missing(app, "doxtr_confluence_svg", "auto", "env", types=(str, bool))
 
     app.connect("config-inited", apply_brand_to_config, priority=800)
     app.connect("builder-inited", _ensure_brand_applied, priority=50)
