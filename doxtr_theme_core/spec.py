@@ -92,8 +92,19 @@ class BrandConfig:
 
 
 @dataclass(frozen=True)
+class LayoutRegistration:
+    """Describes a format-specific layout engine (e.g. ``core``, ``atlas``, ``user``)."""
+
+    target_format: str  # e.g. 'html', 'pdf', 'epub', 'swift'
+    name: str  # e.g. 'core', 'atlas', 'user'
+    extension_name: str
+    html_theme_name: str | None = None
+    priority: int = 100
+
+
+@dataclass(frozen=True)
 class RendererRegistration:
-    """Describes an output-target renderer for a brand (or 'core' / 'user')."""
+    """Describes a brand-specific output-target renderer override (or future target)."""
 
     target_format: str  # e.g. 'html', 'pdf', 'epub', 'swift'
     brand: str
@@ -104,13 +115,14 @@ class RendererRegistration:
 
 @dataclass(frozen=True)
 class ThemeSpec:
-    """Complete brand theme specification consumed by target renderers."""
+    """Complete brand theme specification consumed by target layouts."""
 
     name: str
     light: ColorPalette = field(default_factory=ColorPalette)
     dark: ColorPalette | None = None
     fonts: FontSpec = field(default_factory=FontSpec)
     branding: BrandConfig = field(default_factory=BrandConfig)
+    default_layout: str = "core"
     dark_strategy: str = "auto"
     wcag_level: float = 4.5
     ai_guidance: str = ""
@@ -123,10 +135,11 @@ class ThemeSpec:
 
 
 class ThemeRegistry:
-    """Central registry for brand specs and per-format renderer backends."""
+    """Central registry for brand specs, format layouts, and optional brand renderers."""
 
     def __init__(self) -> None:
         self._brands: dict[str, ThemeSpec] = {}
+        self._layouts: dict[tuple[str, str], LayoutRegistration] = {}
         self._renderers: dict[tuple[str, str], RendererRegistration] = {}
 
     def register_brand(self, spec: ThemeSpec) -> ThemeSpec:
@@ -138,6 +151,35 @@ class ThemeRegistry:
 
     def list_brands(self) -> list[str]:
         return sorted(self._brands)
+
+    def register_layout(
+        self,
+        target_format: str,
+        name: str,
+        extension_name: str,
+        *,
+        html_theme_name: str | None = None,
+        priority: int = 100,
+    ) -> LayoutRegistration:
+        reg = LayoutRegistration(
+            target_format=target_format.lower(),
+            name=name.lower(),
+            extension_name=extension_name,
+            html_theme_name=html_theme_name,
+            priority=priority,
+        )
+        self._layouts[(reg.target_format, reg.name)] = reg
+        return reg
+
+    def get_layout(self, target_format: str, name: str) -> LayoutRegistration | None:
+        return self._layouts.get((target_format.lower(), name.lower()))
+
+    def list_layouts(self, target_format: str | None = None) -> list[LayoutRegistration]:
+        items = list(self._layouts.values())
+        if target_format is not None:
+            fmt = target_format.lower()
+            items = [item for item in items if item.target_format == fmt]
+        return sorted(items, key=lambda item: (item.target_format, item.priority, item.name))
 
     def register_renderer(
         self,

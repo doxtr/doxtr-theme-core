@@ -28,7 +28,10 @@ from doxtr_theme_core import (
     get_core_assets_dir,
     get_dark_mode_context,
     get_default_icon_path,
+    get_layout,
+    list_layouts,
     register_brand_theme,
+    register_layout,
     register_renderer,
     resolve_active_palette,
     resolve_color,
@@ -139,7 +142,7 @@ def test_brand_registration_fallback_to_core_and_ai_guidance(tmp_path: Path) -> 
         ai_guidance="Use crisp contrast for diagrams.",
     )
     register_brand_theme(spec)
-    register_renderer("epub", "core", "doxtr_epub_theme_core")
+    register_layout("epub", "core", "doxtr_epub_layout_core", html_theme_name="doxtr_epub_core")
 
     guidance = get_ai_style_guidance("custombrand")
     assert "#224466" in guidance
@@ -175,7 +178,7 @@ def test_brand_registration_fallback_to_core_and_ai_guidance(tmp_path: Path) -> 
     assert "Brand Box" in html
 
 
-def test_autoload_disabled_falls_back_to_core_and_user_renderer_inherits_brand(
+def test_autoload_disabled_falls_back_to_core_and_user_layout_inherits_brand(
     tmp_path: Path, monkeypatch
 ) -> None:
     import sys
@@ -188,59 +191,59 @@ def test_autoload_disabled_falls_back_to_core_and_user_renderer_inherits_brand(
         fonts=FontSpec(main_font="Ubuntu", sans_font="Ubuntu", mono_font="Ubuntu Mono"),
     )
     register_brand_theme(brand)
-    register_renderer("html", "demo", "doxtr_html_theme_demo", html_theme_name="doxtr_demo")
-    register_renderer("pdf", "demo", "doxtr_pdf_theme_demo")
+    register_renderer("html", "demo", "doxtr_html_layout_demo", html_theme_name="doxtr_demo")
+    register_renderer("pdf", "demo", "doxtr_pdf_layout_demo")
 
-    # Provide mock core, brand, and -user renderers importable on sys.modules
-    core_html_mod = ModuleType("doxtr_html_theme_core")
+    # Provide mock core, brand, and -user layouts importable on sys.modules
+    core_html_mod = ModuleType("doxtr_html_layout_core")
     core_html_mod.setup = lambda app: {"version": "0.1"}  # type: ignore[attr-defined]
-    core_pdf_mod = ModuleType("doxtr_pdf_theme_core")
+    core_pdf_mod = ModuleType("doxtr_pdf_layout_core")
     core_pdf_mod.setup = lambda app: {"version": "0.1"}  # type: ignore[attr-defined]
     brand_mod = ModuleType("doxtr_theme_demo")
     brand_mod.setup = lambda app: setup_brand_theme(app, "demo")  # type: ignore[attr-defined]
-    brand_html_mod = ModuleType("doxtr_html_theme_demo")
+    brand_html_mod = ModuleType("doxtr_html_layout_demo")
     brand_html_mod.setup = lambda app: {"version": "0.1"}  # type: ignore[attr-defined]
-    user_html_mod = ModuleType("doxtr_html_theme_user")
+    user_html_mod = ModuleType("doxtr_html_layout_user")
     user_html_mod.setup = lambda app: {"version": "0.1"}  # type: ignore[attr-defined]
-    user_pdf_mod = ModuleType("doxtr_pdf_theme_user")
+    user_pdf_mod = ModuleType("doxtr_pdf_layout_user")
     user_pdf_mod.setup = lambda app: {"version": "0.1"}  # type: ignore[attr-defined]
-    monkeypatch.setitem(sys.modules, "doxtr_html_theme_core", core_html_mod)
-    monkeypatch.setitem(sys.modules, "doxtr_pdf_theme_core", core_pdf_mod)
+    monkeypatch.setitem(sys.modules, "doxtr_html_layout_core", core_html_mod)
+    monkeypatch.setitem(sys.modules, "doxtr_pdf_layout_core", core_pdf_mod)
     monkeypatch.setitem(sys.modules, "doxtr_theme_demo", brand_mod)
-    monkeypatch.setitem(sys.modules, "doxtr_html_theme_demo", brand_html_mod)
-    monkeypatch.setitem(sys.modules, "doxtr_html_theme_user", user_html_mod)
-    monkeypatch.setitem(sys.modules, "doxtr_pdf_theme_user", user_pdf_mod)
+    monkeypatch.setitem(sys.modules, "doxtr_html_layout_demo", brand_html_mod)
+    monkeypatch.setitem(sys.modules, "doxtr_html_layout_user", user_html_mod)
+    monkeypatch.setitem(sys.modules, "doxtr_pdf_layout_user", user_pdf_mod)
 
-    # 1) doxtr_autoload_renderers = False -> falls back to core HTML & PDF renderers
+    # 1) doxtr_autoload_layouts = False -> falls back to core HTML & PDF layouts
     src1 = tmp_path / "src1"
     out1 = tmp_path / "out1"
     src1.mkdir()
     (src1 / "conf.py").write_text(
-        "project = 'T1'\nextensions = ['doxtr_theme_demo']\ndoxtr_autoload_renderers = False\n"
+        "project = 'T1'\nextensions = ['doxtr_theme_demo']\ndoxtr_autoload_layouts = False\n"
         "html_theme = 'basic'\n",
         encoding="utf-8",
     )
     (src1 / "index.rst").write_text("T1\n==\n", encoding="utf-8")
     app1 = Sphinx(str(src1), str(src1), str(out1), str(tmp_path / "dt1"), buildername="html")
-    assert "doxtr_html_theme_core" in app1.extensions
-    assert "doxtr_pdf_theme_core" in app1.extensions
-    assert "doxtr_html_theme_demo" not in app1.extensions
+    assert "doxtr_html_layout_core" in app1.extensions
+    assert "doxtr_pdf_layout_core" in app1.extensions
+    assert "doxtr_html_layout_demo" not in app1.extensions
 
-    # 2) Explicit -user renderers inherit brand palette & fonts without brand overwrite
+    # 2) Explicit -user layouts inherit brand palette & fonts without brand overwrite
     src2 = tmp_path / "src2"
     out2 = tmp_path / "out2"
     src2.mkdir()
     (src2 / "conf.py").write_text(
-        "project = 'T2'\nextensions = ['doxtr_theme_demo', 'doxtr_html_theme_user', 'doxtr_pdf_theme_user']\n"
+        "project = 'T2'\nextensions = ['doxtr_theme_demo', 'doxtr_html_layout_user', 'doxtr_pdf_layout_user']\n"
         "html_theme = 'basic'\n",
         encoding="utf-8",
     )
     (src2 / "index.rst").write_text("T2\n==\n", encoding="utf-8")
     app2 = Sphinx(str(src2), str(src2), str(out2), str(tmp_path / "dt2"), buildername="html")
     res2 = setup_brand_theme(app2, "demo")
-    assert res2["html_renderer"] == "doxtr_html_theme_user"
-    assert res2["pdf_renderer"] == "doxtr_pdf_theme_user"
-    assert "doxtr_html_theme_demo" not in app2.extensions
+    assert res2["html_layout"] == "doxtr_html_layout_user"
+    assert res2["pdf_layout"] == "doxtr_pdf_layout_user"
+    assert "doxtr_html_layout_demo" not in app2.extensions
     assert app2.config.doxtr_resolved_semantic_palette["primary"] == "#314159"
     assert app2.config.doxtr_theme_defaults["semantic_palette"]["primary"] == "#314159"
     assert app2.config.doxtr_theme_defaults["globals"]["light"]["sans_font"] == "Ubuntu"
@@ -261,7 +264,7 @@ def test_core_shared_icons_available() -> None:
     assert get_core_asset("doxtr_icon_small.png") == small_icon.resolve()
 
 
-def test_epub_renderer_orchestration_and_config(monkeypatch, tmp_path: Path) -> None:
+def test_epub_layout_orchestration_and_config(monkeypatch, tmp_path: Path) -> None:
     import sys
     from types import ModuleType
 
@@ -271,29 +274,29 @@ def test_epub_renderer_orchestration_and_config(monkeypatch, tmp_path: Path) -> 
         dark=ColorPalette(primary="#D8B4FE", page="#111015"),
     )
     register_brand_theme(brand)
-    register_renderer("epub", "demo_epub", "doxtr_epub_theme_demo_epub", html_theme_name="doxtr_epub_demo")
+    register_renderer("epub", "demo_epub", "doxtr_epub_layout_demo_epub", html_theme_name="doxtr_epub_demo")
 
-    core_html_mod = ModuleType("doxtr_html_theme_core")
+    core_html_mod = ModuleType("doxtr_html_layout_core")
     core_html_mod.setup = lambda app: {"version": "0.1"}  # type: ignore[attr-defined]
-    core_pdf_mod = ModuleType("doxtr_pdf_theme_core")
+    core_pdf_mod = ModuleType("doxtr_pdf_layout_core")
     core_pdf_mod.setup = lambda app: {"version": "0.1"}  # type: ignore[attr-defined]
-    core_epub_mod = ModuleType("doxtr_epub_theme_core")
+    core_epub_mod = ModuleType("doxtr_epub_layout_core")
     core_epub_mod.setup = lambda app: {"version": "0.1"}  # type: ignore[attr-defined]
-    brand_epub_mod = ModuleType("doxtr_epub_theme_demo_epub")
+    brand_epub_mod = ModuleType("doxtr_epub_layout_demo_epub")
     brand_epub_mod.setup = lambda app: {"version": "0.1"}  # type: ignore[attr-defined]
-    user_epub_mod = ModuleType("doxtr_epub_theme_user")
+    user_epub_mod = ModuleType("doxtr_epub_layout_user")
     user_epub_mod.setup = lambda app: {"version": "0.1"}  # type: ignore[attr-defined]
     brand_mod = ModuleType("doxtr_theme_demo_epub")
     brand_mod.setup = lambda app: setup_brand_theme(app, "demo_epub")  # type: ignore[attr-defined]
 
-    monkeypatch.setitem(sys.modules, "doxtr_html_theme_core", core_html_mod)
-    monkeypatch.setitem(sys.modules, "doxtr_pdf_theme_core", core_pdf_mod)
-    monkeypatch.setitem(sys.modules, "doxtr_epub_theme_core", core_epub_mod)
-    monkeypatch.setitem(sys.modules, "doxtr_epub_theme_demo_epub", brand_epub_mod)
-    monkeypatch.setitem(sys.modules, "doxtr_epub_theme_user", user_epub_mod)
+    monkeypatch.setitem(sys.modules, "doxtr_html_layout_core", core_html_mod)
+    monkeypatch.setitem(sys.modules, "doxtr_pdf_layout_core", core_pdf_mod)
+    monkeypatch.setitem(sys.modules, "doxtr_epub_layout_core", core_epub_mod)
+    monkeypatch.setitem(sys.modules, "doxtr_epub_layout_demo_epub", brand_epub_mod)
+    monkeypatch.setitem(sys.modules, "doxtr_epub_layout_user", user_epub_mod)
     monkeypatch.setitem(sys.modules, "doxtr_theme_demo_epub", brand_mod)
 
-    # 1) Auto-loads brand EPUB renderer & sets epub_theme when default ('epub')
+    # 1) Auto-loads brand EPUB layout & sets epub_theme when default ('epub')
     src1 = tmp_path / "src_epub1"
     src1.mkdir()
     (src1 / "conf.py").write_text(
@@ -302,37 +305,37 @@ def test_epub_renderer_orchestration_and_config(monkeypatch, tmp_path: Path) -> 
     )
     (src1 / "index.rst").write_text("E1\n==\n", encoding="utf-8")
     app1 = Sphinx(str(src1), str(src1), str(tmp_path / "out_epub1"), str(tmp_path / "dt_epub1"), buildername="html")
-    assert "doxtr_epub_renderer" in app1.config.values
-    assert "doxtr_epub_theme_demo_epub" in app1.extensions
+    assert "doxtr_epub_layout" in app1.config.values
+    assert "doxtr_epub_layout_demo_epub" in app1.extensions
     assert app1.config.epub_theme == "doxtr_epub_demo"
 
-    # 2) Explicit user EPUB theme + renderer override preserves user's epub_theme
+    # 2) Explicit user EPUB theme + layout override preserves user's epub_theme
     src2 = tmp_path / "src_epub2"
     src2.mkdir()
     (src2 / "conf.py").write_text(
-        "project = 'E2'\nextensions = ['doxtr_theme_demo_epub', 'doxtr_epub_theme_user']\n"
+        "project = 'E2'\nextensions = ['doxtr_theme_demo_epub', 'doxtr_epub_layout_user']\n"
         "html_theme = 'basic'\nepub_theme = 'my_custom_epub'\n",
         encoding="utf-8",
     )
     (src2 / "index.rst").write_text("E2\n==\n", encoding="utf-8")
     app2 = Sphinx(str(src2), str(src2), str(tmp_path / "out_epub2"), str(tmp_path / "dt_epub2"), buildername="html")
     res2 = setup_brand_theme(app2, "demo_epub")
-    assert res2["epub_renderer"] == "doxtr_epub_theme_user"
+    assert res2["epub_layout"] == "doxtr_epub_layout_user"
     assert app2.config.epub_theme == "my_custom_epub"
 
-    # 3) doxtr_epub_renderer = "none" disables EPUB renderer loading
+    # 3) doxtr_epub_layout = "none" disables EPUB layout loading
     src3 = tmp_path / "src_epub3"
     src3.mkdir()
     (src3 / "conf.py").write_text(
         "project = 'E3'\nextensions = ['doxtr_theme_demo_epub']\n"
-        "html_theme = 'basic'\ndoxtr_epub_renderer = 'none'\n",
+        "html_theme = 'basic'\ndoxtr_epub_layout = 'none'\n",
         encoding="utf-8",
     )
     (src3 / "index.rst").write_text("E3\n==\n", encoding="utf-8")
     app3 = Sphinx(str(src3), str(src3), str(tmp_path / "out_epub3"), str(tmp_path / "dt_epub3"), buildername="html")
     res3 = setup_brand_theme(app3, "demo_epub")
-    assert res3["epub_renderer"] is None
-    assert "doxtr_epub_theme_demo_epub" not in app3.extensions
+    assert res3["epub_layout"] is None
+    assert "doxtr_epub_layout_demo_epub" not in app3.extensions
 
 
 def test_activate_brand_theme_deferred_apply_and_mix_and_match(monkeypatch, tmp_path: Path) -> None:
@@ -347,33 +350,33 @@ def test_activate_brand_theme_deferred_apply_and_mix_and_match(monkeypatch, tmp_
         fonts=FontSpec(main_font="Ubuntu", sans_font="Ubuntu", mono_font="Ubuntu Mono"),
     )
     register_brand_theme(brand)
-    register_renderer("html", "mixdemo", "doxtr_html_theme_mixdemo", html_theme_name="doxtr_mixdemo")
-    register_renderer("pdf", "mixdemo", "doxtr_pdf_theme_mixdemo")
-    register_renderer("epub", "mixdemo", "doxtr_epub_theme_mixdemo", html_theme_name="doxtr_epub_mixdemo")
+    register_renderer("html", "mixdemo", "doxtr_html_layout_mixdemo", html_theme_name="doxtr_mixdemo")
+    register_renderer("pdf", "mixdemo", "doxtr_pdf_layout_mixdemo")
+    register_renderer("epub", "mixdemo", "doxtr_epub_layout_mixdemo", html_theme_name="doxtr_epub_mixdemo")
 
-    core_html = ModuleType("doxtr_html_theme_core")
+    core_html = ModuleType("doxtr_html_layout_core")
     core_html.setup = lambda app: {"version": "0.1"}  # type: ignore[attr-defined]
-    core_pdf = ModuleType("doxtr_pdf_theme_core")
+    core_pdf = ModuleType("doxtr_pdf_layout_core")
     core_pdf.setup = lambda app: {"version": "0.1"}  # type: ignore[attr-defined]
-    core_epub = ModuleType("doxtr_epub_theme_core")
+    core_epub = ModuleType("doxtr_epub_layout_core")
     core_epub.setup = lambda app: {"version": "0.1"}  # type: ignore[attr-defined]
     brand_mod = ModuleType("doxtr_theme_mixdemo")
     brand_mod.setup = lambda app: setup_brand_theme(app, "mixdemo")  # type: ignore[attr-defined]
-    brand_html = ModuleType("doxtr_html_theme_mixdemo")
+    brand_html = ModuleType("doxtr_html_layout_mixdemo")
     brand_html.setup = lambda app: {"version": "0.1"}  # type: ignore[attr-defined]
-    brand_pdf = ModuleType("doxtr_pdf_theme_mixdemo")
+    brand_pdf = ModuleType("doxtr_pdf_layout_mixdemo")
     brand_pdf.setup = lambda app: {"version": "0.1"}  # type: ignore[attr-defined]
-    brand_epub = ModuleType("doxtr_epub_theme_mixdemo")
+    brand_epub = ModuleType("doxtr_epub_layout_mixdemo")
     brand_epub.setup = lambda app: {"version": "0.1"}  # type: ignore[attr-defined]
 
     for name, mod in {
-        "doxtr_html_theme_core": core_html,
-        "doxtr_pdf_theme_core": core_pdf,
-        "doxtr_epub_theme_core": core_epub,
+        "doxtr_html_layout_core": core_html,
+        "doxtr_pdf_layout_core": core_pdf,
+        "doxtr_epub_layout_core": core_epub,
         "doxtr_theme_mixdemo": brand_mod,
-        "doxtr_html_theme_mixdemo": brand_html,
-        "doxtr_pdf_theme_mixdemo": brand_pdf,
-        "doxtr_epub_theme_mixdemo": brand_epub,
+        "doxtr_html_layout_mixdemo": brand_html,
+        "doxtr_pdf_layout_mixdemo": brand_pdf,
+        "doxtr_epub_layout_mixdemo": brand_epub,
     }.items():
         monkeypatch.setitem(sys.modules, name, mod)
 
@@ -382,16 +385,16 @@ def test_activate_brand_theme_deferred_apply_and_mix_and_match(monkeypatch, tmp_
     src1.mkdir()
     (src1 / "conf.py").write_text(
         "project = 'Mix1'\n"
-        "extensions = ['doxtr_theme_mixdemo', 'doxtr_html_theme_core', 'doxtr_pdf_theme_core']\n"
+        "extensions = ['doxtr_theme_mixdemo', 'doxtr_html_layout_core', 'doxtr_pdf_layout_core']\n"
         "html_theme = 'basic'\n",
         encoding="utf-8",
     )
     (src1 / "index.rst").write_text("M1\n==\n", encoding="utf-8")
     app1 = Sphinx(str(src1), str(src1), str(tmp_path / "out_mix1"), str(tmp_path / "dt_mix1"), buildername="html")
-    assert "doxtr_html_theme_core" in app1.extensions
-    assert "doxtr_html_theme_mixdemo" not in app1.extensions
-    assert "doxtr_pdf_theme_core" in app1.extensions
-    assert "doxtr_pdf_theme_mixdemo" not in app1.extensions
+    assert "doxtr_html_layout_core" in app1.extensions
+    assert "doxtr_html_layout_mixdemo" not in app1.extensions
+    assert "doxtr_pdf_layout_core" in app1.extensions
+    assert "doxtr_pdf_layout_mixdemo" not in app1.extensions
     assert app1.config.doxtr_resolved_semantic_palette["primary"] == "#2B4C7E"
 
     # 1b) html_theme='doxtr_core' with brand suite selects core HTML instead of brand HTML
@@ -408,14 +411,14 @@ def test_activate_brand_theme_deferred_apply_and_mix_and_match(monkeypatch, tmp_
     src1b.mkdir()
     (src1b / "conf.py").write_text(
         "project = 'Mix1b'\n"
-        "extensions = ['doxtr_theme_mixdemo', 'doxtr_pdf_theme_core']\n"
+        "extensions = ['doxtr_theme_mixdemo', 'doxtr_pdf_layout_core']\n"
         "html_theme = 'doxtr_core'\n",
         encoding="utf-8",
     )
     (src1b / "index.rst").write_text("M1b\n===\n", encoding="utf-8")
     app1b = Sphinx(str(src1b), str(src1b), str(tmp_path / "out_mix1b"), str(tmp_path / "dt_mix1b"), buildername="html")
-    assert "doxtr_html_theme_core" in app1b.extensions
-    assert "doxtr_html_theme_mixdemo" not in app1b.extensions
+    assert "doxtr_html_layout_core" in app1b.extensions
+    assert "doxtr_html_layout_mixdemo" not in app1b.extensions
 
     # 2) activate_brand_theme activates brand & deferred _ensure_brand_applied works after config-inited
     src2 = tmp_path / "deferred"
@@ -427,8 +430,8 @@ def test_activate_brand_theme_deferred_apply_and_mix_and_match(monkeypatch, tmp_
     (src2 / "index.rst").write_text("Def\n===\n", encoding="utf-8")
     app2 = Sphinx(str(src2), str(src2), str(tmp_path / "out_def"), str(tmp_path / "dt_def"), buildername="html")
     activate_brand_theme(app2, "mixdemo")
-    assert "doxtr_pdf_theme_mixdemo" not in app2.extensions
-    assert "doxtr_html_theme_mixdemo" not in app2.extensions
+    assert "doxtr_pdf_layout_mixdemo" not in app2.extensions
+    assert "doxtr_html_layout_mixdemo" not in app2.extensions
     app2.events.emit("builder-inited")
     assert app2.config.doxtr_dark_mode is True
     assert app2.config.doxtr_resolved_semantic_palette["primary"] == "#2B4C7E"
@@ -465,14 +468,14 @@ def test_cyclic_renderer_and_lazy_brand_activation_no_recursion(monkeypatch, tmp
     )
     register_brand_theme(cyc_spec)
     register_brand_theme(dupfail_spec)
-    register_renderer("html", "cyc", "doxtr_html_theme_cyc", html_theme_name="basic")
-    register_renderer("html", "dupfail", "doxtr_html_theme_dupfail", html_theme_name="basic")
+    register_renderer("html", "cyc", "doxtr_html_layout_cyc", html_theme_name="basic")
+    register_renderer("html", "dupfail", "doxtr_html_layout_dupfail", html_theme_name="basic")
 
-    core_html = ModuleType("doxtr_html_theme_core")
+    core_html = ModuleType("doxtr_html_layout_core")
     core_html.setup = lambda app: {"version": "0.1"}  # type: ignore[attr-defined]
-    core_pdf = ModuleType("doxtr_pdf_theme_core")
+    core_pdf = ModuleType("doxtr_pdf_layout_core")
     core_pdf.setup = lambda app: {"version": "0.1"}  # type: ignore[attr-defined]
-    core_epub = ModuleType("doxtr_epub_theme_core")
+    core_epub = ModuleType("doxtr_epub_layout_core")
     core_epub.setup = lambda app: {"version": "0.1"}  # type: ignore[attr-defined]
 
     cyc_mod = ModuleType("doxtr_theme_cyc")
@@ -482,7 +485,7 @@ def test_cyclic_renderer_and_lazy_brand_activation_no_recursion(monkeypatch, tmp
 
     cyc_mod.setup = _cyc_setup  # type: ignore[attr-defined]
 
-    cyc_html = ModuleType("doxtr_html_theme_cyc")
+    cyc_html = ModuleType("doxtr_html_layout_cyc")
 
     def _cyc_html_setup(app):
         app.setup_extension("doxtr_theme_cyc")
@@ -497,7 +500,7 @@ def test_cyclic_renderer_and_lazy_brand_activation_no_recursion(monkeypatch, tmp
 
     dupfail_mod.setup = _dupfail_setup  # type: ignore[attr-defined]
 
-    dupfail_html = ModuleType("doxtr_html_theme_dupfail")
+    dupfail_html = ModuleType("doxtr_html_layout_dupfail")
 
     def _dupfail_html_setup(app):
         raise RuntimeError("boom")
@@ -505,13 +508,13 @@ def test_cyclic_renderer_and_lazy_brand_activation_no_recursion(monkeypatch, tmp
     dupfail_html.setup = _dupfail_html_setup  # type: ignore[attr-defined]
 
     for mod_name, mod in {
-        "doxtr_html_theme_core": core_html,
-        "doxtr_pdf_theme_core": core_pdf,
-        "doxtr_epub_theme_core": core_epub,
+        "doxtr_html_layout_core": core_html,
+        "doxtr_pdf_layout_core": core_pdf,
+        "doxtr_epub_layout_core": core_epub,
         "doxtr_theme_cyc": cyc_mod,
-        "doxtr_html_theme_cyc": cyc_html,
+        "doxtr_html_layout_cyc": cyc_html,
         "doxtr_theme_dupfail": dupfail_mod,
-        "doxtr_html_theme_dupfail": dupfail_html,
+        "doxtr_html_layout_dupfail": dupfail_html,
     }.items():
         monkeypatch.setitem(sys.modules, mod_name, mod)
 
@@ -535,14 +538,14 @@ def test_cyclic_renderer_and_lazy_brand_activation_no_recursion(monkeypatch, tmp
         warning=warn1,
     )
     assert "maximum recursion depth exceeded" not in warn1.getvalue().lower()
-    assert "doxtr_html_theme_cyc" in app1.extensions
+    assert "doxtr_html_layout_cyc" in app1.extensions
     assert app1.config.doxtr_active_brand == "core"
 
     # 1b) Cyclic renderer starting from renderer first -> no recursion
     src1b = tmp_path / "cyc_renderer"
     src1b.mkdir()
     (src1b / "conf.py").write_text(
-        "project = 'Cyc1b'\nextensions = ['doxtr_html_theme_cyc']\nhtml_theme = 'basic'\n",
+        "project = 'Cyc1b'\nextensions = ['doxtr_html_layout_cyc']\nhtml_theme = 'basic'\n",
         encoding="utf-8",
     )
     (src1b / "index.rst").write_text("C1b\n===\n", encoding="utf-8")
@@ -557,15 +560,15 @@ def test_cyclic_renderer_and_lazy_brand_activation_no_recursion(monkeypatch, tmp
         warning=warn1b,
     )
     assert "maximum recursion depth exceeded" not in warn1b.getvalue().lower()
-    assert "doxtr_html_theme_cyc" in app1b.extensions
+    assert "doxtr_html_layout_cyc" in app1b.extensions
     assert "doxtr_theme_cyc" in app1b.extensions
 
-    # 2) Misconfigured self-referential override doxtr_html_renderer='doxtr_theme_cyc'
+    # 2) Misconfigured self-referential override doxtr_html_layout='doxtr_theme_cyc'
     src2 = tmp_path / "self_override"
     src2.mkdir()
     (src2 / "conf.py").write_text(
         "project = 'Cyc2'\nextensions = ['doxtr_theme_cyc']\n"
-        "doxtr_html_renderer = 'doxtr_theme_cyc'\nhtml_theme = 'basic'\n",
+        "doxtr_html_layout = 'doxtr_theme_cyc'\nhtml_theme = 'basic'\n",
         encoding="utf-8",
     )
     (src2 / "index.rst").write_text("C2\n==\n", encoding="utf-8")
@@ -582,7 +585,7 @@ def test_cyclic_renderer_and_lazy_brand_activation_no_recursion(monkeypatch, tmp
     w2 = warn2.getvalue()
     assert "maximum recursion depth exceeded" not in w2.lower()
     assert "Skipping cyclic renderer 'doxtr_theme_cyc'" in w2
-    assert "doxtr_html_theme_cyc" in app2.extensions
+    assert "doxtr_html_layout_cyc" in app2.extensions
 
     # 3) Failing renderer whose registered name == convention name logs warning only once
     src3 = tmp_path / "dupfail"
@@ -602,8 +605,8 @@ def test_cyclic_renderer_and_lazy_brand_activation_no_recursion(monkeypatch, tmp
         status=None,
         warning=warn3,
     )
-    assert warn3.getvalue().count("Could not load renderer 'doxtr_html_theme_dupfail'") == 1
-    assert "doxtr_html_theme_core" in app3.extensions
+    assert warn3.getvalue().count("Could not load renderer 'doxtr_html_layout_dupfail'") == 1
+    assert "doxtr_html_layout_core" in app3.extensions
 
     # 4) Stale auto-populated Core spec/dark palette are superseded by lazy activate_brand_theme
     src4 = tmp_path / "stale_core"
@@ -673,9 +676,9 @@ def test_cross_brand_renderer_tokens_and_font_collection(tmp_path: Path, monkeyp
     ttf_stub = font_dir / "MockSans-Regular.ttf"
     ttf_stub.write_bytes(b"TTF0")
 
-    alt_html_mod = ModuleType("doxtr_html_theme_mockalt")
+    alt_html_mod = ModuleType("doxtr_html_layout_mockalt")
     alt_html_mod.setup = lambda app: {"version": "0.1.0", "parallel_read_safe": True}  # type: ignore[attr-defined]
-    monkeypatch.setitem(sys.modules, "doxtr_html_theme_mockalt", alt_html_mod)
+    monkeypatch.setitem(sys.modules, "doxtr_html_layout_mockalt", alt_html_mod)
 
     alt_brand = ThemeSpec(
         name="altbrand",
@@ -717,7 +720,7 @@ def test_cross_brand_renderer_tokens_and_font_collection(tmp_path: Path, monkeyp
     _REGISTRY._renderers[("html", "altbrand")] = register_renderer(
         "html",
         "altbrand",
-        "doxtr_html_theme_mockalt",
+        "doxtr_html_layout_mockalt",
         html_theme_name="basic",
     )
     monkeypatch.setattr(sys.modules[__name__], "tmp_path", tmp_path, raising=False)
@@ -1261,3 +1264,115 @@ def test_extra_faces_variable_discovery_dedup_and_unbundled_css_check(tmp_path: 
         deduped = collect_theme_fonts(SimpleNamespace(doxtr_fonts={}), spec=spec_st)
         assert [e["name"] for e in deduped] == ["Ubuntu"]
         assert len(collect_font_files(deduped)) == 8
+
+
+def test_two_axis_layout_selection_overrides_and_fallback(tmp_path: Path, monkeypatch) -> None:
+    import sys
+    from types import ModuleType
+    import sphinx as _sphinx
+    from doxtr_theme_core.orchestrator import _REGISTRY
+
+    basic_theme_dir = str(Path(_sphinx.__file__).resolve().parent / "themes" / "basic")
+
+    core_html = ModuleType("doxtr_html_layout_core")
+    core_html.setup = lambda app: (app.add_html_theme("doxtr_core", basic_theme_dir), {"version": "0.1.0"})[1]  # type: ignore[attr-defined]
+    core_pdf = ModuleType("doxtr_pdf_layout_core")
+    core_pdf.setup = lambda app: {"version": "0.1.0"}  # type: ignore[attr-defined]
+    core_epub = ModuleType("doxtr_epub_layout_core")
+    core_epub.setup = lambda app: (app.add_html_theme("doxtr_epub_core", basic_theme_dir), {"version": "0.1.0"})[1]  # type: ignore[attr-defined]
+
+    atlas_html = ModuleType("doxtr_html_layout_atlas")
+    atlas_html.setup = lambda app: (app.add_html_theme("doxtr_atlas", basic_theme_dir), {"version": "0.1.0"})[1]  # type: ignore[attr-defined]
+    atlas_pdf = ModuleType("doxtr_pdf_layout_atlas")
+    atlas_pdf.setup = lambda app: {"version": "0.1.0"}  # type: ignore[attr-defined]
+    atlas_epub = ModuleType("doxtr_epub_layout_atlas")
+    atlas_epub.setup = lambda app: (app.add_html_theme("doxtr_epub_atlas", basic_theme_dir), {"version": "0.1.0"})[1]  # type: ignore[attr-defined]
+
+    user_html = ModuleType("doxtr_html_layout_user")
+    user_html.setup = lambda app: (app.add_html_theme("doxtr_user", basic_theme_dir), {"version": "0.1.0"})[1]  # type: ignore[attr-defined]
+
+    atlas_brand = ThemeSpec(
+        name="atlasbrand",
+        default_layout="atlas",
+        light=ColorPalette(primary="#268BD2", page="#FDF6E3"),
+        dark=ColorPalette(primary="#268BD2", page="#002B36"),
+    )
+    brand_mod = ModuleType("doxtr_theme_atlasbrand")
+    brand_mod.setup = lambda app: setup_brand_theme(app, "atlasbrand")  # type: ignore[attr-defined]
+
+    register_brand_theme(atlas_brand)
+    assert get_layout("html", "atlas") is not None
+    assert {"core", "atlas"} <= {r.name for r in list_layouts("html")}
+
+    for name, mod in {
+        "doxtr_html_layout_core": core_html,
+        "doxtr_pdf_layout_core": core_pdf,
+        "doxtr_epub_layout_core": core_epub,
+        "doxtr_html_layout_atlas": atlas_html,
+        "doxtr_pdf_layout_atlas": atlas_pdf,
+        "doxtr_epub_layout_atlas": atlas_epub,
+        "doxtr_html_layout_user": user_html,
+        "doxtr_theme_atlasbrand": brand_mod,
+    }.items():
+        monkeypatch.setitem(sys.modules, name, mod)
+
+    try:
+        # 1) default_layout="atlas" auto-loads all 3 Atlas layouts & defaults html_theme / epub_theme
+        s1 = tmp_path / "ax1"
+        s1.mkdir()
+        (s1 / "conf.py").write_text("project = 'Ax1'\nextensions = ['doxtr_theme_atlasbrand']\n", encoding="utf-8")
+        (s1 / "index.rst").write_text("Ax1\n===\n", encoding="utf-8")
+        app1 = Sphinx(str(s1), str(s1), str(tmp_path / "out_ax1"), str(tmp_path / "dt_ax1"), buildername="html")
+        assert app1.config.html_theme == "doxtr_atlas"
+        assert app1.config.epub_theme == "doxtr_epub_atlas"
+        assert "doxtr_html_layout_atlas" in app1.extensions
+        assert "doxtr_pdf_layout_atlas" in app1.extensions
+        assert "doxtr_epub_layout_atlas" in app1.extensions
+
+        # 2) Global doxtr_layout = "core" overrides brand default_layout="atlas" across all formats
+        s2 = tmp_path / "ax2"
+        s2.mkdir()
+        (s2 / "conf.py").write_text(
+            "project = 'Ax2'\nextensions = ['doxtr_theme_atlasbrand']\ndoxtr_layout = 'core'\n",
+            encoding="utf-8",
+        )
+        (s2 / "index.rst").write_text("Ax2\n===\n", encoding="utf-8")
+        app2 = Sphinx(str(s2), str(s2), str(tmp_path / "out_ax2"), str(tmp_path / "dt_ax2"), buildername="html")
+        assert app2.config.html_theme == "doxtr_core"
+        assert app2.config.epub_theme == "doxtr_epub_core"
+        assert "doxtr_html_layout_core" in app2.extensions
+        assert "doxtr_pdf_layout_core" in app2.extensions
+        assert "doxtr_epub_layout_core" in app2.extensions
+        assert "doxtr_html_layout_atlas" not in app2.extensions
+
+        # 3) Per-format overrides (doxtr_pdf_layout='core', doxtr_epub_layout='none', html_theme='doxtr_core')
+        s3 = tmp_path / "ax3"
+        s3.mkdir()
+        (s3 / "conf.py").write_text(
+            "project = 'Ax3'\nextensions = ['doxtr_theme_atlasbrand']\n"
+            "doxtr_layout = 'atlas'\ndoxtr_pdf_layout = 'core'\ndoxtr_epub_layout = 'none'\nhtml_theme = 'doxtr_core'\n",
+            encoding="utf-8",
+        )
+        (s3 / "index.rst").write_text("Ax3\n===\n", encoding="utf-8")
+        app3 = Sphinx(str(s3), str(s3), str(tmp_path / "out_ax3"), str(tmp_path / "dt_ax3"), buildername="html")
+        assert "doxtr_html_layout_core" in app3.extensions
+        assert "doxtr_pdf_layout_core" in app3.extensions
+        assert "doxtr_epub_layout_atlas" not in app3.extensions
+        assert "doxtr_epub_layout_core" not in app3.extensions
+
+        # 4) Fallback to Core when Atlas packages are absent
+        monkeypatch.setitem(sys.modules, "doxtr_html_layout_atlas", None)
+        monkeypatch.setitem(sys.modules, "doxtr_pdf_layout_atlas", None)
+        monkeypatch.setitem(sys.modules, "doxtr_epub_layout_atlas", None)
+        s4 = tmp_path / "ax4"
+        s4.mkdir()
+        (s4 / "conf.py").write_text("project = 'Ax4'\nextensions = ['doxtr_theme_atlasbrand']\n", encoding="utf-8")
+        (s4 / "index.rst").write_text("Ax4\n===\n", encoding="utf-8")
+        app4 = Sphinx(str(s4), str(s4), str(tmp_path / "out_ax4"), str(tmp_path / "dt_ax4"), buildername="html")
+        assert app4.config.html_theme == "doxtr_core"
+        assert app4.config.epub_theme == "doxtr_epub_core"
+        assert "doxtr_html_layout_core" in app4.extensions
+        assert "doxtr_pdf_layout_core" in app4.extensions
+        assert "doxtr_epub_layout_core" in app4.extensions
+    finally:
+        _REGISTRY._brands.pop("atlasbrand", None)

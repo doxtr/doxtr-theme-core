@@ -2,58 +2,60 @@
 
 Universal multi-target theme foundation for the `doxtr` Sphinx ecosystem.
 
-Provides shared primitives for HTML (`doxtr-html-theme-core`), PDF (`doxtr-pdf-theme-core`), EPUB (`doxtr-epub-theme-core`), brand suites (`doxtr-theme-aubergine`), Confluence, and future renderers:
+Provides shared primitives for HTML (`doxtr-html-layout-core`, `doxtr-html-layout-atlas`), PDF (`doxtr-pdf-layout-core`, `doxtr-pdf-layout-atlas`), EPUB (`doxtr-epub-layout-core`, `doxtr-epub-layout-atlas`), brand suites (`doxtr-theme-aubergine`, `doxtr-theme-solarized`), Confluence, and future renderers:
 
-- Typed `ThemeSpec`, `ColorPalette`, `FontSpec`, and `BrandConfig` contracts
+- Typed `ThemeSpec`, `ColorPalette`, `FontSpec`, `BrandConfig`, and `LayoutRegistration` contracts
 - `dd:` dynamic color expression engine + WCAG AA/AAA contrast helpers + CSS token emission
 - Unified light/dark mode state (`doxtr_color_scheme` / `doxtr_dark_mode`) and `_dark` asset swapping
 - Unified font registration (`LaTeX` + `@font-face` CSS stacks)
 - Universal `.. stylebox::` directive (HTML, LaTeX, Confluence)
-- Brand-to-renderer orchestration (`setup_brand_theme`, `activate_brand_theme`) with automatic `-core` fallback and `-user` renderer compatibility
+- Two-axis brand-to-layout orchestration (`setup_brand_theme`, `activate_brand_theme`, `doxtr_layout`, `doxtr_<fmt>_layout`) with automatic `-core` fallback and `-user` layout compatibility
 - AI authoring agent style guidance (`get_ai_style_guidance`)
 
-## Loading Themes
+## Loading Themes & Layouts
 
-`doxtr-theme-core` supports both Sphinx's native theme entry points (no `extensions` needed for HTML/EPUB) and full multi-format brand orchestration:
+`doxtr-theme-core` cleanly separates **color/typography themes** (`doxtr-theme-*`) from **format layouts** (`doxtr-{html,pdf,epub}-layout-*`):
 
 - **Single-format auto-loading (`html_theme` / `epub_theme`)**:
   ```python
-  # conf.py — works just like pydata_sphinx_theme
-  html_theme = "doxtr_core"            # or "doxtr_aubergine"
-  epub_theme = "doxtr_epub_core"       # or "doxtr_epub_aubergine"
+  # conf.py — standalone layout in neutral Core colors
+  html_theme = "doxtr_atlas"           # or "doxtr_core"
+  epub_theme = "doxtr_epub_atlas"      # or "doxtr_epub_core"
   ```
 - **Multi-format brand suite (`extensions`)** (needed when PDF/LaTeX output is also built, because Sphinx only auto-loads HTML/EPUB themes from `html_theme` / `epub_theme`):
   ```python
-  extensions = ["doxtr_theme_aubergine"]
+  extensions = ["doxtr_theme_aubergine"]  # or ["doxtr_theme_solarized"]
   ```
 
-## Mixing & Matching Themes per Format
+## Mixing & Matching Layouts per Format
 
-Use independent layout themes for HTML, PDF, and EPUB in `conf.py`:
+Use independent layout packages for HTML, PDF, and EPUB in `conf.py`:
 
 ```python
-# PyData HTML + Aubergine PDF + Core EPUB
-extensions = ["doxtr_pdf_theme_aubergine"]
+# PyData HTML + Atlas PDF + Core EPUB
+extensions = ["doxtr_pdf_layout_atlas"]
 html_theme = "pydata_sphinx_theme"
 epub_theme = "doxtr_epub_core"
 ```
 
-Or override individual renderers on top of a brand suite:
+Or select/override layouts globally or per format on top of a brand suite:
 
 ```python
 extensions = ["doxtr_theme_aubergine"]
-doxtr_html_renderer = "doxtr_html_theme_core"   # or html_theme = "doxtr_core" / "none" to skip
-doxtr_pdf_renderer = "doxtr_pdf_theme_core"
-doxtr_epub_renderer = "doxtr_epub_theme_core"
+doxtr_layout = "core"                  # override all formats to Core layout
+# Or per-format overrides:
+doxtr_html_layout = "atlas"            # or "doxtr_html_layout_core" / "none"
+doxtr_pdf_layout = "core"
+doxtr_epub_layout = "core"
 ```
 
-## Sharing One Color Theme Across Different Layout Themes
+## Sharing One Color Theme Across Different Layouts
 
-Because color palettes and typography live cleanly in `doxtr-theme-core`, different HTML, PDF, and EPUB layout themes automatically share the same light/dark colors and `dd:` expressions:
+Because color palettes and typography live cleanly in `doxtr-theme-core`, different HTML, PDF, and EPUB layouts automatically share the same light/dark colors and `dd:` expressions:
 
 ```python
-# Core HTML + Aubergine PDF + Core EPUB, all styled with your brand colors
-extensions = ["doxtr_theme_core", "doxtr_pdf_theme_aubergine"]
+# Core HTML + Atlas PDF + Core EPUB, all styled with your brand colors
+extensions = ["doxtr_theme_core", "doxtr_pdf_layout_atlas"]
 html_theme = "doxtr_core"
 epub_theme = "doxtr_epub_core"
 doxtr_semantic_palette = {
@@ -64,7 +66,7 @@ doxtr_semantic_palette = {
 }
 ```
 
-Or share a reusable `ThemeSpec` brand (such as `doxtr_theme_aubergine`) while picking different layouts per format (`html_theme = "doxtr_core"`, `extensions = ["doxtr_theme_aubergine", "doxtr_pdf_theme_core"]`).
+Or share a reusable `ThemeSpec` brand (such as `doxtr_theme_aubergine` or `doxtr_theme_solarized`) while picking different layouts per format (`html_theme = "doxtr_core"`, `extensions = ["doxtr_theme_aubergine", "doxtr_pdf_layout_core"]`).
 
 ## Preview
 

@@ -1,4 +1,4 @@
-"""Brand-to-renderer orchestration with automatic ``-core`` fallback and ``-user`` support."""
+"""Brand-to-layout orchestration with automatic ``-core`` fallback and ``-user`` support."""
 
 from __future__ import annotations
 
@@ -19,15 +19,23 @@ from .colors import (
     resolve_wcag_palette,
 )
 from .darkmode import sync_color_scheme
-from .spec import DEFAULT_CORE_THEME_SPEC, ThemeRegistry, ThemeSpec
+from .spec import (
+    DEFAULT_CORE_THEME_SPEC,
+    LayoutRegistration,
+    ThemeRegistry,
+    ThemeSpec,
+)
 
 logger = logging.getLogger(__name__)
 
 _REGISTRY = ThemeRegistry()
 _REGISTRY.register_brand(DEFAULT_CORE_THEME_SPEC)
-_REGISTRY.register_renderer("html", "core", "doxtr_html_theme_core", html_theme_name="doxtr_core")
-_REGISTRY.register_renderer("pdf", "core", "doxtr_pdf_theme_core")
-_REGISTRY.register_renderer("epub", "core", "doxtr_epub_theme_core", html_theme_name="doxtr_epub_core")
+_REGISTRY.register_layout("html", "core", "doxtr_html_layout_core", html_theme_name="doxtr_core", priority=10)
+_REGISTRY.register_layout("pdf", "core", "doxtr_pdf_layout_core", priority=10)
+_REGISTRY.register_layout("epub", "core", "doxtr_epub_layout_core", html_theme_name="doxtr_epub_core", priority=10)
+_REGISTRY.register_layout("html", "atlas", "doxtr_html_layout_atlas", html_theme_name="doxtr_atlas", priority=50)
+_REGISTRY.register_layout("pdf", "atlas", "doxtr_pdf_layout_atlas", priority=50)
+_REGISTRY.register_layout("epub", "atlas", "doxtr_epub_layout_atlas", html_theme_name="doxtr_epub_atlas", priority=50)
 
 # Per-config brand requested via setup_brand_theme() during conf.py extension loading.
 _CONFIG_BRANDS: weakref.WeakKeyDictionary[Any, str] = weakref.WeakKeyDictionary()
@@ -49,6 +57,34 @@ def list_brand_themes() -> list[str]:
     return _REGISTRY.list_brands()
 
 
+def register_layout(
+    target_format: str,
+    name: str,
+    extension_name: str,
+    *,
+    html_theme_name: str | None = None,
+    priority: int = 100,
+) -> LayoutRegistration:
+    """Register a format layout engine (``html``, ``pdf``, ``epub``, ``swift``)."""
+    return _REGISTRY.register_layout(
+        target_format,
+        name,
+        extension_name,
+        html_theme_name=html_theme_name,
+        priority=priority,
+    )
+
+
+def get_layout(target_format: str, name: str) -> Optional[LayoutRegistration]:
+    """Return a registered :class:`LayoutRegistration` by format and layout name, or None."""
+    return _REGISTRY.get_layout(target_format, name)
+
+
+def list_layouts(target_format: str | None = None) -> list[LayoutRegistration]:
+    """List registered format layouts, optionally filtered by *target_format*."""
+    return _REGISTRY.list_layouts(target_format)
+
+
 def register_renderer(
     target_format: str,
     brand: str,
@@ -57,7 +93,7 @@ def register_renderer(
     html_theme_name: str | None = None,
     priority: int = 100,
 ) -> Any:
-    """Register a target renderer extension (``html``, ``pdf``, ``epub``, ``swift``)."""
+    """Register a brand-specific target renderer (``html``, ``pdf``, ``epub``, ``swift``)."""
     return _REGISTRY.register_renderer(
         target_format,
         brand,
@@ -200,21 +236,57 @@ def _try_setup_extension(app: Any, ext_name: str) -> bool:
         loading.discard(ext_name)
 
 
-def _find_declared_renderer(
+_NONE_LAYOUT_VALUES = frozenset({"none", "off", "disabled"})
+_NONE_LAYOUT_SENTINEL = "__NONE__"
+
+
+def _resolve_layout_override(
+    target_format: str,
+    raw: Any,
+    *,
+    declared_extensions: Optional[list[str]] = None,
+) -> Optional[str]:
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    if not text:
+        return None
+    low = text.lower()
+    if low in _NONE_LAYOUT_VALUES:
+        return _NONE_LAYOUT_SENTINEL
+    reg = _REGISTRY.get_layout(target_format, low)
+    if reg is not None:
+        return reg.extension_name
+    if "." not in text and not text.startswith("doxtr_"):
+        cand = f"doxtr_{target_format}_layout_{text}"
+        if (
+            cand in (declared_extensions or ())
+            or cand in sys.modules
+            or _module_available(cand)
+        ):
+            return cand
+    return text
+
+
+def _find_declared_layout(
     extensions: list[str],
     target_format: str,
     brand: str,
+    default_layout: str = "core",
     *,
     user_declared: Optional[list[str]] = None,
 ) -> Optional[str]:
-    """Return an explicitly configured custom/brand/core renderer for *target_format*, if any."""
-    prefix = f"doxtr_{target_format}_theme_"
+    """Return an explicitly configured custom/layout/core extension for *target_format*, if any."""
+    prefix = f"doxtr_{target_format}_layout_"
     core_ext = f"{prefix}core"
     brand_ext = f"{prefix}{brand}"
-    # Custom/user renderers take highest precedence over brand renderers.
+    default_ext = f"{prefix}{default_layout}"
+    # Custom/user layouts take highest precedence over default/brand layouts.
     for ext in extensions:
-        if ext.startswith(prefix) and ext not in {core_ext, brand_ext}:
+        if ext.startswith(prefix) and ext not in {core_ext, brand_ext, default_ext}:
             return ext
+    if default_layout != "core" and default_ext in extensions:
+        return default_ext
     if brand_ext in extensions:
         return brand_ext
     if user_declared and core_ext in user_declared:
@@ -222,17 +294,18 @@ def _find_declared_renderer(
     return None
 
 
-def _resolve_renderer_for_brand(
+def _resolve_layout_for_brand(
     app: Any,
     target_format: str,
     brand: str,
+    default_layout: str = "core",
     custom_ext: Optional[str] = None,
     *,
     autoload: bool = True,
     declared_extensions: Optional[list[str]] = None,
     user_declared: Optional[list[str]] = None,
 ) -> Optional[str]:
-    """Pick custom user renderer -> brand renderer (if autoload/declared) -> core fallback."""
+    """Pick custom/user layout -> brand/default_layout (if autoload/declared) -> core fallback."""
     tried: set[str] = set()
 
     def _attempt(ext_name: Optional[str]) -> bool:
@@ -241,16 +314,17 @@ def _resolve_renderer_for_brand(
         tried.add(ext_name)
         return _try_setup_extension(app, ext_name)
 
+    if custom_ext == _NONE_LAYOUT_SENTINEL:
+        return None
     if custom_ext:
-        if custom_ext.lower() in {"none", "off", "disabled"}:
-            return None
         if _attempt(custom_ext):
             return custom_ext
 
-    declared = _find_declared_renderer(
+    declared = _find_declared_layout(
         declared_extensions or [],
         target_format,
         brand,
+        default_layout,
         user_declared=user_declared,
     )
     if declared and _attempt(declared):
@@ -261,33 +335,74 @@ def _resolve_renderer_for_brand(
         if reg and _attempt(reg.extension_name):
             return reg.extension_name
 
-        convention_ext = f"doxtr_{target_format}_theme_{brand}"
+        eff_layout = str(default_layout or "core").strip().lower()
+        if eff_layout and eff_layout != "core":
+            layout_reg = _REGISTRY.get_layout(target_format, eff_layout)
+            if layout_reg and _attempt(layout_reg.extension_name):
+                return layout_reg.extension_name
+            layout_conv = f"doxtr_{target_format}_layout_{eff_layout}"
+            if _attempt(layout_conv):
+                return layout_conv
+
+        convention_ext = f"doxtr_{target_format}_layout_{brand}"
         if brand != "core" and _attempt(convention_ext):
             return convention_ext
 
-    core_reg = _REGISTRY.get_renderer(target_format, "core")
+    core_reg = _REGISTRY.get_layout(target_format, "core") or _REGISTRY.get_renderer(target_format, "core")
     if core_reg and _attempt(core_reg.extension_name):
         return core_reg.extension_name
 
-    core_fallback = f"doxtr_{target_format}_theme_core"
+    core_fallback = f"doxtr_{target_format}_layout_core"
     if _attempt(core_fallback):
         return core_fallback
     return None
 
 
 _HTML_THEME_EXTENSION_MAP: dict[str, str] = {
-    "doxtr_core": "doxtr_html_theme_core",
-    "doxtr_html_theme_core": "doxtr_html_theme_core",
-    "doxtr_aubergine": "doxtr_html_theme_aubergine",
-    "doxtr_html_theme_aubergine": "doxtr_html_theme_aubergine",
-    "aubergine": "doxtr_html_theme_aubergine",
+    "doxtr_core": "doxtr_html_layout_core",
+    "doxtr_html_layout_core": "doxtr_html_layout_core",
+    "doxtr_atlas": "doxtr_html_layout_atlas",
+    "doxtr_html_layout_atlas": "doxtr_html_layout_atlas",
+    "atlas": "doxtr_html_layout_atlas",
 }
 _EPUB_THEME_EXTENSION_MAP: dict[str, str] = {
-    "doxtr_epub_core": "doxtr_epub_theme_core",
-    "doxtr_epub_theme_core": "doxtr_epub_theme_core",
-    "doxtr_epub_aubergine": "doxtr_epub_theme_aubergine",
-    "doxtr_epub_theme_aubergine": "doxtr_epub_theme_aubergine",
+    "doxtr_epub_core": "doxtr_epub_layout_core",
+    "doxtr_epub_layout_core": "doxtr_epub_layout_core",
+    "doxtr_epub_atlas": "doxtr_epub_layout_atlas",
+    "doxtr_epub_layout_atlas": "doxtr_epub_layout_atlas",
 }
+
+
+_BUILTIN_SPHINX_THEMES = frozenset(
+    {
+        "basic",
+        "alabaster",
+        "classic",
+        "sphinxdoc",
+        "scrolls",
+        "agogo",
+        "traditional",
+        "nature",
+        "haiku",
+        "pyramid",
+        "bizstyle",
+        "epub",
+        "pydata_sphinx_theme",
+    }
+)
+
+
+def _theme_name_to_extension(target_format: str, theme_name: str) -> Optional[str]:
+    if not theme_name or theme_name in _BUILTIN_SPHINX_THEMES:
+        return None
+    if target_format == "html" and theme_name in _HTML_THEME_EXTENSION_MAP:
+        return _HTML_THEME_EXTENSION_MAP[theme_name]
+    if target_format == "epub" and theme_name in _EPUB_THEME_EXTENSION_MAP:
+        return _EPUB_THEME_EXTENSION_MAP[theme_name]
+    for (fmt, _name), reg in _REGISTRY._layouts.items():
+        if fmt == target_format and reg.html_theme_name == theme_name:
+            return reg.extension_name
+    return None
 
 
 def activate_brand_theme(app: Any, brand_name: str) -> str:
@@ -312,15 +427,150 @@ def activate_brand_theme(app: Any, brand_name: str) -> str:
     return brand_name
 
 
+def _autoload_layouts(
+    app: Any,
+    brand_name: str,
+    default_layout: str,
+) -> tuple[str | None, str | None, str | None]:
+    """Load HTML, PDF, EPUB, and custom target layouts from config/brand/registry."""
+    cfg = getattr(app, "config", None)
+    raw_cfg = getattr(cfg, "_raw_config", None) or {}
+    overrides = getattr(cfg, "_overrides", None) or {}
+
+    def _cfg_val(key: str, default: Any = None) -> Any:
+        if key in overrides:
+            return overrides[key]
+        if key in raw_cfg:
+            return raw_cfg[key]
+        return getattr(cfg, key, default)
+
+    user_declared = list(
+        raw_cfg.get("extensions") or getattr(cfg, "extensions", None) or []
+    )
+    declared_exts = list(user_declared)
+    # Include already-loaded extensions (except core) so setup() order never hides custom layouts
+    for loaded_ext in getattr(app, "extensions", {}) or {}:
+        if loaded_ext not in declared_exts:
+            declared_exts.append(loaded_ext)
+
+    autoload = _cfg_val("doxtr_autoload_layouts", True)
+    global_layout_raw = _cfg_val("doxtr_layout", None)
+
+    html_raw = _cfg_val("doxtr_html_layout", None)
+    html_override = _resolve_layout_override("html", html_raw, declared_extensions=declared_exts)
+    if not html_override:
+        cfg_html_theme = str(getattr(cfg, "html_theme", "") or "").strip()
+        raw_html_theme = str(
+            overrides.get("html_theme")
+            or raw_cfg.get("html_theme")
+            or ("" if cfg_html_theme == "alabaster" else cfg_html_theme)
+        ).strip()
+        html_override = _theme_name_to_extension("html", raw_html_theme)
+    if not html_override and global_layout_raw:
+        html_override = _resolve_layout_override("html", global_layout_raw, declared_extensions=declared_exts)
+
+    pdf_raw = _cfg_val("doxtr_pdf_layout", None)
+    pdf_override = _resolve_layout_override("pdf", pdf_raw, declared_extensions=declared_exts)
+    if not pdf_override and global_layout_raw:
+        pdf_override = _resolve_layout_override("pdf", global_layout_raw, declared_extensions=declared_exts)
+
+    epub_raw = _cfg_val("doxtr_epub_layout", None)
+    epub_override = _resolve_layout_override("epub", epub_raw, declared_extensions=declared_exts)
+    if not epub_override:
+        cfg_epub_theme = str(getattr(cfg, "epub_theme", "") or "").strip()
+        raw_epub_theme = str(
+            overrides.get("epub_theme")
+            or raw_cfg.get("epub_theme")
+            or ("" if cfg_epub_theme == "epub" else cfg_epub_theme)
+        ).strip()
+        epub_override = _theme_name_to_extension("epub", raw_epub_theme)
+    if not epub_override and global_layout_raw:
+        epub_override = _resolve_layout_override("epub", global_layout_raw, declared_extensions=declared_exts)
+
+    loaded_html = _resolve_layout_for_brand(
+        app,
+        "html",
+        brand_name,
+        default_layout,
+        custom_ext=html_override,
+        autoload=bool(autoload),
+        declared_extensions=declared_exts,
+        user_declared=user_declared,
+    )
+    loaded_pdf = _resolve_layout_for_brand(
+        app,
+        "pdf",
+        brand_name,
+        default_layout,
+        custom_ext=pdf_override,
+        autoload=bool(autoload),
+        declared_extensions=declared_exts,
+        user_declared=user_declared,
+    )
+    loaded_epub = _resolve_layout_for_brand(
+        app,
+        "epub",
+        brand_name,
+        default_layout,
+        custom_ext=epub_override,
+        autoload=bool(autoload),
+        declared_extensions=declared_exts,
+        user_declared=user_declared,
+    )
+
+    # Also auto-load any other registered target formats (e.g. swift in future)
+    extra_targets = {fmt for (fmt, _b) in _REGISTRY._renderers} | {
+        fmt for (fmt, _n) in _REGISTRY._layouts
+    }
+    for fmt in sorted(extra_targets):
+        if fmt in {"html", "pdf", "epub"}:
+            continue
+        fmt_override = (
+            _resolve_layout_override(fmt, global_layout_raw, declared_extensions=declared_exts)
+            if global_layout_raw
+            else None
+        )
+        _resolve_layout_for_brand(
+            app,
+            fmt,
+            brand_name,
+            default_layout,
+            custom_ext=fmt_override,
+            autoload=bool(autoload),
+            declared_extensions=declared_exts,
+            user_declared=user_declared,
+        )
+
+    return loaded_html, loaded_pdf, loaded_epub
+
+
+def autoload_configured_layouts(app: Any) -> None:
+    """Auto-load layouts when ``doxtr_layout`` / ``doxtr_*_layout`` is configured directly with ``doxtr_theme_core``."""
+    cfg = getattr(app, "config", None)
+    raw_cfg = getattr(cfg, "_raw_config", None) or {}
+    overrides = getattr(cfg, "_overrides", None) or {}
+    layout_keys = ("doxtr_layout", "doxtr_html_layout", "doxtr_pdf_layout", "doxtr_epub_layout")
+    if not any((raw_cfg.get(k) or overrides.get(k)) for k in layout_keys):
+        return
+    if _get_app_set(app, "_doxtr_active_brand_setups"):
+        return
+    spec = get_active_theme(cfg)
+    _autoload_layouts(
+        app,
+        spec.name,
+        str(getattr(spec, "default_layout", "core") or "core").strip().lower(),
+    )
+
+
 def setup_brand_theme(app: Any, brand_name: str) -> dict[str, Any]:
-    """Orchestrate loading shared core + brand/user HTML, PDF & EPUB renderers cleanly."""
+    """Orchestrate loading shared core + brand/user HTML, PDF & EPUB layouts cleanly."""
     active_setups = _get_app_set(app, "_doxtr_active_brand_setups")
     if brand_name in active_setups:
         return {
             "brand": brand_name,
-            "html_renderer": None,
-            "pdf_renderer": None,
-            "epub_renderer": None,
+            "html_layout": None,
+            "pdf_layout": None,
+            "epub_layout": None,
         }
 
     active_setups.add(brand_name)
@@ -334,88 +584,15 @@ def setup_brand_theme(app: Any, brand_name: str) -> dict[str, Any]:
     try:
         activate_brand_theme(app, brand_name)
 
-        raw_cfg = getattr(getattr(app, "config", None), "_raw_config", None) or {}
-        user_declared = list(
-            raw_cfg.get("extensions") or getattr(app.config, "extensions", None) or []
-        )
-        declared_exts = list(user_declared)
-        # Include already-loaded extensions (except core) so setup() order never hides custom renderers
-        for loaded_ext in getattr(app, "extensions", {}) or {}:
-            if loaded_ext not in declared_exts:
-                declared_exts.append(loaded_ext)
-
-        autoload = raw_cfg.get(
-            "doxtr_autoload_renderers",
-            getattr(app.config, "doxtr_autoload_renderers", True),
-        )
-        html_override = raw_cfg.get(
-            "doxtr_html_renderer",
-            getattr(app.config, "doxtr_html_renderer", None),
-        )
-        if not html_override:
-            raw_html_theme = str(raw_cfg.get("html_theme") or getattr(app.config, "html_theme", "") or "").strip()
-            if raw_html_theme in _HTML_THEME_EXTENSION_MAP:
-                html_override = _HTML_THEME_EXTENSION_MAP[raw_html_theme]
-
-        pdf_override = raw_cfg.get(
-            "doxtr_pdf_renderer",
-            getattr(app.config, "doxtr_pdf_renderer", None),
-        )
-        epub_override = raw_cfg.get(
-            "doxtr_epub_renderer",
-            getattr(app.config, "doxtr_epub_renderer", None),
-        )
-        if not epub_override:
-            raw_epub_theme = str(raw_cfg.get("epub_theme") or getattr(app.config, "epub_theme", "") or "").strip()
-            if raw_epub_theme in _EPUB_THEME_EXTENSION_MAP:
-                epub_override = _EPUB_THEME_EXTENSION_MAP[raw_epub_theme]
-
-        loaded_html = _resolve_renderer_for_brand(
-            app,
-            "html",
-            brand_name,
-            custom_ext=html_override,
-            autoload=bool(autoload),
-            declared_extensions=declared_exts,
-            user_declared=user_declared,
-        )
-        loaded_pdf = _resolve_renderer_for_brand(
-            app,
-            "pdf",
-            brand_name,
-            custom_ext=pdf_override,
-            autoload=bool(autoload),
-            declared_extensions=declared_exts,
-            user_declared=user_declared,
-        )
-        loaded_epub = _resolve_renderer_for_brand(
-            app,
-            "epub",
-            brand_name,
-            custom_ext=epub_override,
-            autoload=bool(autoload),
-            declared_extensions=declared_exts,
-            user_declared=user_declared,
-        )
-
-        # Also auto-load any other registered target formats (e.g. swift in future)
-        for fmt, reg_brand in list(_REGISTRY._renderers):
-            if fmt in {"html", "pdf", "epub"}:
-                continue
-            if reg_brand in {brand_name, "core"}:
-                _resolve_renderer_for_brand(
-                    app,
-                    fmt,
-                    brand_name,
-                    autoload=bool(autoload),
-                    declared_extensions=declared_exts,
-                )
+        spec = _REGISTRY.get_brand(brand_name) or DEFAULT_CORE_THEME_SPEC
+        default_layout = str(getattr(spec, "default_layout", "core") or "core").strip().lower()
+        loaded_html, loaded_pdf, loaded_epub = _autoload_layouts(app, brand_name, default_layout)
 
         return {
             "brand": brand_name,
-            "html_renderer": loaded_html,
-            "pdf_renderer": loaded_pdf,
-            "epub_renderer": loaded_epub,
+            "html_layout": loaded_html,
+            "pdf_layout": loaded_pdf,
+            "epub_layout": loaded_epub,
         }
     finally:
         active_setups.discard(brand_name)
@@ -439,48 +616,76 @@ def _apply_default_sphinx_theme(
     if getattr(config, attr_name, None) not in {None, "", fallback_default}:
         return
 
-    prefix = f"doxtr_{target_format}_theme_"
+    prefix = f"doxtr_{target_format}_layout_"
     loaded_exts = getattr(app, "extensions", {}) or {}
+    default_layout = str(getattr(spec, "default_layout", "core") or "core").strip().lower()
     brand_reg = _REGISTRY.get_renderer(target_format, spec.name)
-    core_reg = _REGISTRY.get_renderer(target_format, "core")
-    allowed_loaded = {f"{prefix}core", f"{prefix}{spec.name}"}
-    if brand_reg:
-        allowed_loaded.add(brand_reg.extension_name)
-    if core_reg:
-        allowed_loaded.add(core_reg.extension_name)
-
-    reg_by_ext = {
-        reg.extension_name: reg
-        for (fmt, _b), reg in _REGISTRY._renderers.items()
-        if fmt == target_format
-    }
-    renderer_key = f"doxtr_{target_format}_renderer"
-    renderer_override = (
-        raw_cfg.get(renderer_key)
-        or overrides.get(renderer_key)
-        or getattr(config, renderer_key, None)
+    layout_reg = (
+        _REGISTRY.get_layout(target_format, default_layout)
+        if default_layout and default_layout != "core"
+        else None
     )
-    if renderer_override and renderer_override in loaded_exts:
-        reg_override = reg_by_ext.get(str(renderer_override))
+    core_reg = _REGISTRY.get_layout(target_format, "core") or _REGISTRY.get_renderer(target_format, "core")
+
+    reg_by_ext: dict[str, Any] = {}
+    for (fmt, _n), reg in _REGISTRY._layouts.items():
+        if fmt == target_format:
+            reg_by_ext[reg.extension_name] = reg
+    for (fmt, _b), reg in _REGISTRY._renderers.items():
+        if fmt == target_format:
+            reg_by_ext[reg.extension_name] = reg
+
+    layout_key = f"doxtr_{target_format}_layout"
+    raw_override = (
+        raw_cfg.get(layout_key)
+        or overrides.get(layout_key)
+        or getattr(config, layout_key, None)
+        or raw_cfg.get("doxtr_layout")
+        or overrides.get("doxtr_layout")
+        or getattr(config, "doxtr_layout", None)
+    )
+    resolved_override = _resolve_layout_override(target_format, raw_override)
+    if resolved_override == _NONE_LAYOUT_SENTINEL:
+        return
+    if resolved_override and resolved_override in loaded_exts:
+        reg_override = reg_by_ext.get(resolved_override)
         if reg_override and reg_override.html_theme_name:
             setattr(config, attr_name, reg_override.html_theme_name)
             return
-        if str(renderer_override).startswith(prefix):
+        if resolved_override.startswith(prefix):
             return
+
+    allowed_loaded = {f"{prefix}core", f"{prefix}{spec.name}", f"{prefix}{default_layout}"}
+    if brand_reg:
+        allowed_loaded.add(brand_reg.extension_name)
+    if layout_reg:
+        allowed_loaded.add(layout_reg.extension_name)
+    if core_reg:
+        allowed_loaded.add(core_reg.extension_name)
 
     if any(ext.startswith(prefix) and ext not in allowed_loaded for ext in loaded_exts):
         return
 
-    autoload = bool(getattr(config, "doxtr_autoload_renderers", True))
+    autoload = bool(getattr(config, "doxtr_autoload_layouts", True))
     chosen_reg = None
-    if brand_reg and brand_reg.extension_name in loaded_exts:
-        chosen_reg = brand_reg
-    elif core_reg and core_reg.extension_name in loaded_exts:
-        chosen_reg = core_reg
-    elif autoload and brand_reg and _module_available(brand_reg.extension_name):
-        chosen_reg = brand_reg
-    elif core_reg and _module_available(core_reg.extension_name):
-        chosen_reg = core_reg
+    if autoload:
+        if brand_reg and brand_reg.extension_name in loaded_exts:
+            chosen_reg = brand_reg
+        elif layout_reg and layout_reg.extension_name in loaded_exts:
+            chosen_reg = layout_reg
+        elif core_reg and core_reg.extension_name in loaded_exts:
+            chosen_reg = core_reg
+        elif brand_reg and _module_available(brand_reg.extension_name):
+            chosen_reg = brand_reg
+        elif layout_reg and _module_available(layout_reg.extension_name):
+            chosen_reg = layout_reg
+        elif core_reg and _module_available(core_reg.extension_name):
+            chosen_reg = core_reg
+    else:
+        if core_reg and (
+            core_reg.extension_name in loaded_exts or _module_available(core_reg.extension_name)
+        ):
+            chosen_reg = core_reg
     if chosen_reg and chosen_reg.html_theme_name:
         setattr(config, attr_name, chosen_reg.html_theme_name)
 
@@ -488,11 +693,11 @@ def _apply_default_sphinx_theme(
 def apply_brand_to_config(app: Any, config: Any) -> None:
     """Populate semantic palette, dark palette, and PDF theme defaults from active brand.
 
-    Runs early in ``config-inited`` (priority 800, BEFORE ``doxtr_pdf_theme_core``
+    Runs early in ``config-inited`` (priority 800, BEFORE ``doxtr_pdf_layout_core``
     at priority 900) so:
-    1. A custom ``-user`` PDF or HTML renderer automatically inherits the active
+    1. A custom ``-user`` PDF or HTML layout automatically inherits the active
        brand's colors and fonts.
-    2. A brand theme using ``doxtr_pdf_theme_core`` fallback automatically gets
+    2. A brand theme using ``doxtr_pdf_layout_core`` fallback automatically gets
        branded PDF typography/colors.
     3. Any user settings in ``conf.py`` always win over brand defaults.
     """

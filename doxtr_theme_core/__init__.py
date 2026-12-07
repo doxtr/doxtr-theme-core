@@ -95,11 +95,15 @@ from .orchestrator import (
     _ensure_brand_applied,
     activate_brand_theme,
     apply_brand_to_config,
+    autoload_configured_layouts,
     get_active_theme,
     get_brand_theme,
+    get_layout,
     has_explicit_brand_config,
     list_brand_themes,
+    list_layouts,
     register_brand_theme,
+    register_layout,
     register_renderer,
     resolve_active_palette,
     resolve_theme_palettes,
@@ -110,12 +114,13 @@ from .spec import (
     BrandConfig,
     ColorPalette,
     FontSpec,
+    LayoutRegistration,
     RendererRegistration,
     ThemeRegistry,
     ThemeSpec,
 )
 
-__version__ = "0.5.3"
+__version__ = "0.6.0"
 
 __all__ = [
     "__version__",
@@ -129,6 +134,7 @@ __all__ = [
     "ColorPalette",
     "DEFAULT_CORE_THEME_SPEC",
     "FontSpec",
+    "LayoutRegistration",
     "RendererRegistration",
     "ThemeRegistry",
     "ThemeSpec",
@@ -201,6 +207,9 @@ __all__ = [
     "get_active_theme",
     "has_explicit_brand_config",
     "activate_brand_theme",
+    "register_layout",
+    "get_layout",
+    "list_layouts",
     "register_renderer",
     "setup_brand_theme",
     "add_config_value_if_missing",
@@ -239,10 +248,11 @@ def setup(app: Any) -> dict[str, Any]:
     add_config_value_if_missing(app, "doxtr_theme_brand", None, "env")
     add_config_value_if_missing(app, "doxtr_active_brand", None, "env")
     add_config_value_if_missing(app, "doxtr_theme_spec", None, "env")
-    add_config_value_if_missing(app, "doxtr_html_renderer", None, "env")
-    add_config_value_if_missing(app, "doxtr_pdf_renderer", None, "env")
-    add_config_value_if_missing(app, "doxtr_epub_renderer", None, "env")
-    add_config_value_if_missing(app, "doxtr_autoload_renderers", True, "env")
+    add_config_value_if_missing(app, "doxtr_layout", None, "env")
+    add_config_value_if_missing(app, "doxtr_html_layout", None, "env")
+    add_config_value_if_missing(app, "doxtr_pdf_layout", None, "env")
+    add_config_value_if_missing(app, "doxtr_epub_layout", None, "env")
+    add_config_value_if_missing(app, "doxtr_autoload_layouts", True, "env")
     add_config_value_if_missing(app, "doxtr_branding", {}, "env")
     add_config_value_if_missing(app, "doxtr_fonts", {}, "env")
     add_config_value_if_missing(app, "doxtr_theme_defaults", {}, "env")
@@ -258,6 +268,7 @@ def setup(app: Any) -> dict[str, Any]:
 
     app.connect("config-inited", apply_brand_to_config, priority=800)
     app.connect("builder-inited", _ensure_brand_applied, priority=50)
+    autoload_configured_layouts(app)
 
     return {
         "version": __version__,
