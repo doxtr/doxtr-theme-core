@@ -9,7 +9,7 @@ Provides shared primitives for HTML (`doxtr-html-layout-core`, `doxtr-html-layou
 - Unified light/dark mode state (`doxtr_color_scheme` / `doxtr_dark_mode`) and `_dark` asset swapping
 - Unified font registration (`LaTeX` + `@font-face` CSS stacks)
 - Universal `.. stylebox::` directive (HTML, LaTeX, Confluence)
-- Two-axis brand-to-layout orchestration (`setup_brand_theme`, `activate_brand_theme`, `doxtr_layout`, `doxtr_<fmt>_layout`) with automatic `-core` fallback and `-user` layout compatibility
+- Two-axis brand-to-layout orchestration (`setup_brand_theme`, `activate_brand_theme`, `doxtr_layout`, `doxtr_<fmt>_layout`) with automatic `atlas` safety-net fallback for new themes, `-core` structural fallback, and `-user` layout compatibility
 - AI authoring agent style guidance (`get_ai_style_guidance`)
 
 ## Loading Themes & Layouts

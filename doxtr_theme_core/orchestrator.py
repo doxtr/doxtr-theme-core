@@ -1,4 +1,4 @@
-"""Brand-to-layout orchestration with automatic ``-core`` fallback and ``-user`` support."""
+"""Brand-to-layout orchestration with automatic ``atlas`` safety-net, ``-core`` fallback, and ``-user`` support."""
 
 from __future__ import annotations
 
@@ -272,7 +272,7 @@ def _find_declared_layout(
     extensions: list[str],
     target_format: str,
     brand: str,
-    default_layout: str = "core",
+    default_layout: str = "atlas",
     *,
     user_declared: Optional[list[str]] = None,
 ) -> Optional[str]:
@@ -298,14 +298,14 @@ def _resolve_layout_for_brand(
     app: Any,
     target_format: str,
     brand: str,
-    default_layout: str = "core",
+    default_layout: str = "atlas",
     custom_ext: Optional[str] = None,
     *,
     autoload: bool = True,
     declared_extensions: Optional[list[str]] = None,
     user_declared: Optional[list[str]] = None,
 ) -> Optional[str]:
-    """Pick custom/user layout -> brand/default_layout (if autoload/declared) -> core fallback."""
+    """Pick custom/user layout -> brand/default_layout (if autoload/declared) -> atlas safety net -> core fallback."""
     tried: set[str] = set()
 
     def _attempt(ext_name: Optional[str]) -> bool:
@@ -335,7 +335,7 @@ def _resolve_layout_for_brand(
         if reg and _attempt(reg.extension_name):
             return reg.extension_name
 
-        eff_layout = str(default_layout or "core").strip().lower()
+        eff_layout = str(default_layout or "atlas").strip().lower()
         if eff_layout and eff_layout != "core":
             layout_reg = _REGISTRY.get_layout(target_format, eff_layout)
             if layout_reg and _attempt(layout_reg.extension_name):
@@ -347,6 +347,13 @@ def _resolve_layout_for_brand(
         convention_ext = f"doxtr_{target_format}_layout_{brand}"
         if brand != "core" and _attempt(convention_ext):
             return convention_ext
+
+        if eff_layout not in {"core", "atlas"}:
+            atlas_reg = _REGISTRY.get_layout(target_format, "atlas")
+            if atlas_reg and _attempt(atlas_reg.extension_name):
+                return atlas_reg.extension_name
+            if _attempt(f"doxtr_{target_format}_layout_atlas"):
+                return f"doxtr_{target_format}_layout_atlas"
 
     core_reg = _REGISTRY.get_layout(target_format, "core") or _REGISTRY.get_renderer(target_format, "core")
     if core_reg and _attempt(core_reg.extension_name):
@@ -558,7 +565,7 @@ def autoload_configured_layouts(app: Any) -> None:
     _autoload_layouts(
         app,
         spec.name,
-        str(getattr(spec, "default_layout", "core") or "core").strip().lower(),
+        str(getattr(spec, "default_layout", "atlas") or "atlas").strip().lower(),
     )
 
 
@@ -585,7 +592,7 @@ def setup_brand_theme(app: Any, brand_name: str) -> dict[str, Any]:
         activate_brand_theme(app, brand_name)
 
         spec = _REGISTRY.get_brand(brand_name) or DEFAULT_CORE_THEME_SPEC
-        default_layout = str(getattr(spec, "default_layout", "core") or "core").strip().lower()
+        default_layout = str(getattr(spec, "default_layout", "atlas") or "atlas").strip().lower()
         loaded_html, loaded_pdf, loaded_epub = _autoload_layouts(app, brand_name, default_layout)
 
         return {
@@ -618,11 +625,16 @@ def _apply_default_sphinx_theme(
 
     prefix = f"doxtr_{target_format}_layout_"
     loaded_exts = getattr(app, "extensions", {}) or {}
-    default_layout = str(getattr(spec, "default_layout", "core") or "core").strip().lower()
+    default_layout = str(getattr(spec, "default_layout", "atlas") or "atlas").strip().lower()
     brand_reg = _REGISTRY.get_renderer(target_format, spec.name)
     layout_reg = (
         _REGISTRY.get_layout(target_format, default_layout)
         if default_layout and default_layout != "core"
+        else None
+    )
+    atlas_reg = (
+        _REGISTRY.get_layout(target_format, "atlas")
+        if default_layout not in {"core", "atlas"}
         else None
     )
     core_reg = _REGISTRY.get_layout(target_format, "core") or _REGISTRY.get_renderer(target_format, "core")
@@ -660,6 +672,9 @@ def _apply_default_sphinx_theme(
         allowed_loaded.add(brand_reg.extension_name)
     if layout_reg:
         allowed_loaded.add(layout_reg.extension_name)
+    if atlas_reg:
+        allowed_loaded.add(f"{prefix}atlas")
+        allowed_loaded.add(atlas_reg.extension_name)
     if core_reg:
         allowed_loaded.add(core_reg.extension_name)
 
@@ -673,12 +688,16 @@ def _apply_default_sphinx_theme(
             chosen_reg = brand_reg
         elif layout_reg and layout_reg.extension_name in loaded_exts:
             chosen_reg = layout_reg
+        elif atlas_reg and atlas_reg.extension_name in loaded_exts:
+            chosen_reg = atlas_reg
         elif core_reg and core_reg.extension_name in loaded_exts:
             chosen_reg = core_reg
         elif brand_reg and _module_available(brand_reg.extension_name):
             chosen_reg = brand_reg
         elif layout_reg and _module_available(layout_reg.extension_name):
             chosen_reg = layout_reg
+        elif atlas_reg and _module_available(atlas_reg.extension_name):
+            chosen_reg = atlas_reg
         elif core_reg and _module_available(core_reg.extension_name):
             chosen_reg = core_reg
     else:

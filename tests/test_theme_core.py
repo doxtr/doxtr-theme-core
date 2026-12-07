@@ -209,6 +209,9 @@ def test_autoload_disabled_falls_back_to_core_and_user_layout_inherits_brand(
     user_pdf_mod.setup = lambda app: {"version": "0.1"}  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "doxtr_html_layout_core", core_html_mod)
     monkeypatch.setitem(sys.modules, "doxtr_pdf_layout_core", core_pdf_mod)
+    monkeypatch.setitem(sys.modules, "doxtr_html_layout_atlas", None)
+    monkeypatch.setitem(sys.modules, "doxtr_pdf_layout_atlas", None)
+    monkeypatch.setitem(sys.modules, "doxtr_epub_layout_atlas", None)
     monkeypatch.setitem(sys.modules, "doxtr_theme_demo", brand_mod)
     monkeypatch.setitem(sys.modules, "doxtr_html_layout_demo", brand_html_mod)
     monkeypatch.setitem(sys.modules, "doxtr_html_layout_user", user_html_mod)
@@ -292,6 +295,9 @@ def test_epub_layout_orchestration_and_config(monkeypatch, tmp_path: Path) -> No
     monkeypatch.setitem(sys.modules, "doxtr_html_layout_core", core_html_mod)
     monkeypatch.setitem(sys.modules, "doxtr_pdf_layout_core", core_pdf_mod)
     monkeypatch.setitem(sys.modules, "doxtr_epub_layout_core", core_epub_mod)
+    monkeypatch.setitem(sys.modules, "doxtr_html_layout_atlas", None)
+    monkeypatch.setitem(sys.modules, "doxtr_pdf_layout_atlas", None)
+    monkeypatch.setitem(sys.modules, "doxtr_epub_layout_atlas", None)
     monkeypatch.setitem(sys.modules, "doxtr_epub_layout_demo_epub", brand_epub_mod)
     monkeypatch.setitem(sys.modules, "doxtr_epub_layout_user", user_epub_mod)
     monkeypatch.setitem(sys.modules, "doxtr_theme_demo_epub", brand_mod)
@@ -373,6 +379,9 @@ def test_activate_brand_theme_deferred_apply_and_mix_and_match(monkeypatch, tmp_
         "doxtr_html_layout_core": core_html,
         "doxtr_pdf_layout_core": core_pdf,
         "doxtr_epub_layout_core": core_epub,
+        "doxtr_html_layout_atlas": None,
+        "doxtr_pdf_layout_atlas": None,
+        "doxtr_epub_layout_atlas": None,
         "doxtr_theme_mixdemo": brand_mod,
         "doxtr_html_layout_mixdemo": brand_html,
         "doxtr_pdf_layout_mixdemo": brand_pdf,
@@ -463,6 +472,7 @@ def test_cyclic_renderer_and_lazy_brand_activation_no_recursion(monkeypatch, tmp
     )
     dupfail_spec = ThemeSpec(
         name="dupfail",
+        default_layout="core",
         light=ColorPalette(primary="#2468AC", page="#FFFFFF"),
         dark=ColorPalette(primary="#7DD3FC", page="#0F172A"),
     )
@@ -511,6 +521,9 @@ def test_cyclic_renderer_and_lazy_brand_activation_no_recursion(monkeypatch, tmp
         "doxtr_html_layout_core": core_html,
         "doxtr_pdf_layout_core": core_pdf,
         "doxtr_epub_layout_core": core_epub,
+        "doxtr_html_layout_atlas": None,
+        "doxtr_pdf_layout_atlas": None,
+        "doxtr_epub_layout_atlas": None,
         "doxtr_theme_cyc": cyc_mod,
         "doxtr_html_layout_cyc": cyc_html,
         "doxtr_theme_dupfail": dupfail_mod,
@@ -1374,5 +1387,110 @@ def test_two_axis_layout_selection_overrides_and_fallback(tmp_path: Path, monkey
         assert "doxtr_html_layout_core" in app4.extensions
         assert "doxtr_pdf_layout_core" in app4.extensions
         assert "doxtr_epub_layout_core" in app4.extensions
+
+        # 5) Safety net for future new themes:
+        #    - DEFAULT_CORE_THEME_SPEC remains explicitly on 'core'
+        assert DEFAULT_CORE_THEME_SPEC.default_layout == "core"
+
+        #    - Omitting default_layout on any new ThemeSpec defaults to 'atlas'
+        monkeypatch.setitem(sys.modules, "doxtr_html_layout_atlas", atlas_html)
+        monkeypatch.setitem(sys.modules, "doxtr_pdf_layout_atlas", atlas_pdf)
+        monkeypatch.setitem(sys.modules, "doxtr_epub_layout_atlas", atlas_epub)
+        bare_brand = ThemeSpec(
+            name="barenewbrand",
+            light=ColorPalette(primary="#268BD2", page="#FDF6E3"),
+            dark=ColorPalette(primary="#268BD2", page="#002B36"),
+        )
+        assert bare_brand.default_layout == "atlas"
+        bare_mod = ModuleType("doxtr_theme_barenewbrand")
+        bare_mod.setup = lambda app: setup_brand_theme(app, "barenewbrand")  # type: ignore[attr-defined]
+        register_brand_theme(bare_brand)
+        monkeypatch.setitem(sys.modules, "doxtr_theme_barenewbrand", bare_mod)
+
+        s5 = tmp_path / "ax5"
+        s5.mkdir()
+        (s5 / "conf.py").write_text("project = 'Ax5'\nextensions = ['doxtr_theme_barenewbrand']\n", encoding="utf-8")
+        (s5 / "index.rst").write_text("Ax5\n===\n", encoding="utf-8")
+        app5 = Sphinx(str(s5), str(s5), str(tmp_path / "out_ax5"), str(tmp_path / "dt_ax5"), buildername="html")
+        assert app5.config.html_theme == "doxtr_atlas"
+        assert app5.config.epub_theme == "doxtr_epub_atlas"
+        assert "doxtr_html_layout_atlas" in app5.extensions
+        assert "doxtr_pdf_layout_atlas" in app5.extensions
+        assert "doxtr_epub_layout_atlas" in app5.extensions
+
+        #    - Missing custom default_layout falls back to Atlas when installed, then Core when absent
+        missing_brand = ThemeSpec(
+            name="missinglayoutbrand",
+            default_layout="nonexistent",
+            light=ColorPalette(primary="#268BD2", page="#FDF6E3"),
+            dark=ColorPalette(primary="#268BD2", page="#002B36"),
+        )
+        missing_mod = ModuleType("doxtr_theme_missinglayoutbrand")
+        missing_mod.setup = lambda app: setup_brand_theme(app, "missinglayoutbrand")  # type: ignore[attr-defined]
+        register_brand_theme(missing_brand)
+        monkeypatch.setitem(sys.modules, "doxtr_theme_missinglayoutbrand", missing_mod)
+
+        s6a = tmp_path / "ax6a"
+        s6a.mkdir()
+        (s6a / "conf.py").write_text(
+            "project = 'Ax6a'\nextensions = ['doxtr_theme_missinglayoutbrand']\n",
+            encoding="utf-8",
+        )
+        (s6a / "index.rst").write_text("Ax6a\n====\n", encoding="utf-8")
+        app6a = Sphinx(str(s6a), str(s6a), str(tmp_path / "out_ax6a"), str(tmp_path / "dt_ax6a"), buildername="html")
+        assert app6a.config.html_theme == "doxtr_atlas"
+        assert app6a.config.epub_theme == "doxtr_epub_atlas"
+        assert "doxtr_html_layout_atlas" in app6a.extensions
+        assert "doxtr_pdf_layout_atlas" in app6a.extensions
+        assert "doxtr_epub_layout_atlas" in app6a.extensions
+
+        monkeypatch.setitem(sys.modules, "doxtr_html_layout_atlas", None)
+        monkeypatch.setitem(sys.modules, "doxtr_pdf_layout_atlas", None)
+        monkeypatch.setitem(sys.modules, "doxtr_epub_layout_atlas", None)
+        s6b = tmp_path / "ax6b"
+        s6b.mkdir()
+        (s6b / "conf.py").write_text(
+            "project = 'Ax6b'\nextensions = ['doxtr_theme_missinglayoutbrand']\n",
+            encoding="utf-8",
+        )
+        (s6b / "index.rst").write_text("Ax6b\n====\n", encoding="utf-8")
+        app6b = Sphinx(str(s6b), str(s6b), str(tmp_path / "out_ax6b"), str(tmp_path / "dt_ax6b"), buildername="html")
+        assert app6b.config.html_theme == "doxtr_core"
+        assert app6b.config.epub_theme == "doxtr_epub_core"
+        assert "doxtr_html_layout_core" in app6b.extensions
+        assert "doxtr_pdf_layout_core" in app6b.extensions
+        assert "doxtr_epub_layout_core" in app6b.extensions
+
+        #    - Explicit default_layout='core' stays on Core even when Atlas is installed
+        monkeypatch.setitem(sys.modules, "doxtr_html_layout_atlas", atlas_html)
+        monkeypatch.setitem(sys.modules, "doxtr_pdf_layout_atlas", atlas_pdf)
+        monkeypatch.setitem(sys.modules, "doxtr_epub_layout_atlas", atlas_epub)
+        explicit_core_brand = ThemeSpec(
+            name="explicitcorebrand",
+            default_layout="core",
+            light=ColorPalette(primary="#268BD2", page="#FDF6E3"),
+            dark=ColorPalette(primary="#268BD2", page="#002B36"),
+        )
+        explicit_core_mod = ModuleType("doxtr_theme_explicitcorebrand")
+        explicit_core_mod.setup = lambda app: setup_brand_theme(app, "explicitcorebrand")  # type: ignore[attr-defined]
+        register_brand_theme(explicit_core_brand)
+        monkeypatch.setitem(sys.modules, "doxtr_theme_explicitcorebrand", explicit_core_mod)
+
+        s7 = tmp_path / "ax7"
+        s7.mkdir()
+        (s7 / "conf.py").write_text(
+            "project = 'Ax7'\nextensions = ['doxtr_theme_explicitcorebrand']\n",
+            encoding="utf-8",
+        )
+        (s7 / "index.rst").write_text("Ax7\n===\n", encoding="utf-8")
+        app7 = Sphinx(str(s7), str(s7), str(tmp_path / "out_ax7"), str(tmp_path / "dt_ax7"), buildername="html")
+        assert app7.config.html_theme == "doxtr_core"
+        assert app7.config.epub_theme == "doxtr_epub_core"
+        assert "doxtr_html_layout_core" in app7.extensions
+        assert "doxtr_pdf_layout_core" in app7.extensions
+        assert "doxtr_epub_layout_core" in app7.extensions
     finally:
         _REGISTRY._brands.pop("atlasbrand", None)
+        _REGISTRY._brands.pop("barenewbrand", None)
+        _REGISTRY._brands.pop("missinglayoutbrand", None)
+        _REGISTRY._brands.pop("explicitcorebrand", None)

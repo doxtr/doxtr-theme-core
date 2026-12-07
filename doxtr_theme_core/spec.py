@@ -122,7 +122,7 @@ class ThemeSpec:
     dark: ColorPalette | None = None
     fonts: FontSpec = field(default_factory=FontSpec)
     branding: BrandConfig = field(default_factory=BrandConfig)
-    default_layout: str = "core"
+    default_layout: str = "atlas"
     dark_strategy: str = "auto"
     wcag_level: float = 4.5
     ai_guidance: str = ""
@@ -238,4 +238,5 @@ DEFAULT_CORE_THEME_SPEC = ThemeSpec(
     ),
     fonts=FontSpec(),
     branding=BrandConfig(name="core", display_name="Doxtr Core"),
+    default_layout="core",
 )
