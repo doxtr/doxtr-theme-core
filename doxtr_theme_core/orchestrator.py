@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import importlib.metadata as importlib_metadata
 import importlib.util
 import inspect
 import sys
@@ -36,6 +37,9 @@ _REGISTRY.register_layout("epub", "core", "doxtr_epub_layout_core", html_theme_n
 _REGISTRY.register_layout("html", "atlas", "doxtr_html_layout_atlas", html_theme_name="doxtr_atlas", priority=50)
 _REGISTRY.register_layout("pdf", "atlas", "doxtr_pdf_layout_atlas", priority=50)
 _REGISTRY.register_layout("epub", "atlas", "doxtr_epub_layout_atlas", html_theme_name="doxtr_epub_atlas", priority=50)
+_REGISTRY.register_layout("html", "grid", "doxtr_html_layout_grid", html_theme_name="doxtr_grid", priority=50)
+_REGISTRY.register_layout("pdf", "grid", "doxtr_pdf_layout_grid", priority=50)
+_REGISTRY.register_layout("epub", "grid", "doxtr_epub_layout_grid", html_theme_name="doxtr_epub_grid", priority=50)
 
 # Per-config brand requested via setup_brand_theme() during conf.py extension loading.
 _CONFIG_BRANDS: weakref.WeakKeyDictionary[Any, str] = weakref.WeakKeyDictionary()
@@ -371,12 +375,17 @@ _HTML_THEME_EXTENSION_MAP: dict[str, str] = {
     "doxtr_atlas": "doxtr_html_layout_atlas",
     "doxtr_html_layout_atlas": "doxtr_html_layout_atlas",
     "atlas": "doxtr_html_layout_atlas",
+    "doxtr_grid": "doxtr_html_layout_grid",
+    "doxtr_html_layout_grid": "doxtr_html_layout_grid",
+    "grid": "doxtr_html_layout_grid",
 }
 _EPUB_THEME_EXTENSION_MAP: dict[str, str] = {
     "doxtr_epub_core": "doxtr_epub_layout_core",
     "doxtr_epub_layout_core": "doxtr_epub_layout_core",
     "doxtr_epub_atlas": "doxtr_epub_layout_atlas",
     "doxtr_epub_layout_atlas": "doxtr_epub_layout_atlas",
+    "doxtr_epub_grid": "doxtr_epub_layout_grid",
+    "doxtr_epub_layout_grid": "doxtr_epub_layout_grid",
 }
 
 
@@ -409,6 +418,15 @@ def _theme_name_to_extension(target_format: str, theme_name: str) -> Optional[st
     for (fmt, _name), reg in _REGISTRY._layouts.items():
         if fmt == target_format and reg.html_theme_name == theme_name:
             return reg.extension_name
+    try:
+        eps = importlib_metadata.entry_points(group="sphinx.html_themes")
+        for ep in eps:
+            if ep.name == theme_name:
+                mod_name = ep.value.split(":", 1)[0].strip()
+                if mod_name.startswith(f"doxtr_{target_format}_layout_"):
+                    return mod_name
+    except Exception:
+        pass
     return None
 
 

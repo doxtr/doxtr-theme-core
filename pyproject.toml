@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "doxtr-theme-core"
-version = "0.7.0"
+version = "0.8.0"
 authors = [{ name = "Jens Frey" }]
 description = "Universal theme core foundation (palettes, color DSL, dark mode, fonts, stylebox, brand & layout orchestration) across HTML, PDF, EPUB, and future renderers."
 readme = "README.md"

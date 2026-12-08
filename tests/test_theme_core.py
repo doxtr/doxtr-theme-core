@@ -1494,3 +1494,79 @@ def test_two_axis_layout_selection_overrides_and_fallback(tmp_path: Path, monkey
         _REGISTRY._brands.pop("barenewbrand", None)
         _REGISTRY._brands.pop("missinglayoutbrand", None)
         _REGISTRY._brands.pop("explicitcorebrand", None)
+
+
+def test_grid_layout_registration_and_dynamic_theme_resolution(tmp_path: Path, monkeypatch) -> None:
+    import sys
+    from types import ModuleType
+    import sphinx as _sphinx
+    from doxtr_theme_core.orchestrator import _REGISTRY, _theme_name_to_extension
+
+    # 1) Pre-registered grid layouts and theme-name mappings
+    html_grid = get_layout("html", "grid")
+    pdf_grid = get_layout("pdf", "grid")
+    epub_grid = get_layout("epub", "grid")
+    assert html_grid is not None and html_grid.extension_name == "doxtr_html_layout_grid"
+    assert html_grid.html_theme_name == "doxtr_grid"
+    assert pdf_grid is not None and pdf_grid.extension_name == "doxtr_pdf_layout_grid"
+    assert epub_grid is not None and epub_grid.extension_name == "doxtr_epub_layout_grid"
+    assert epub_grid.html_theme_name == "doxtr_epub_grid"
+
+    assert _theme_name_to_extension("html", "doxtr_grid") == "doxtr_html_layout_grid"
+    assert _theme_name_to_extension("html", "grid") == "doxtr_html_layout_grid"
+    assert _theme_name_to_extension("html", "doxtr_html_layout_grid") == "doxtr_html_layout_grid"
+    assert _theme_name_to_extension("epub", "doxtr_epub_grid") == "doxtr_epub_layout_grid"
+    assert _theme_name_to_extension("epub", "doxtr_epub_layout_grid") == "doxtr_epub_layout_grid"
+
+    # 2) Entry-point fallback resolves future custom doxtr_*_layout_* themes without hardcoding
+    class _FakeEP:
+        def __init__(self, name: str, value: str) -> None:
+            self.name = name
+            self.value = value
+
+    monkeypatch.setattr(
+        "doxtr_theme_core.orchestrator.importlib_metadata.entry_points",
+        lambda *, group="": [_FakeEP("doxtr_future", "doxtr_html_layout_future")],
+    )
+    assert _theme_name_to_extension("html", "doxtr_future") == "doxtr_html_layout_future"
+    assert _theme_name_to_extension("epub", "doxtr_future") is None
+
+    # 3) End-to-end Sphinx config-inited resolution for doxtr_layout='grid'
+    basic_theme_dir = str(Path(_sphinx.__file__).resolve().parent / "themes" / "basic")
+    grid_html = ModuleType("doxtr_html_layout_grid")
+    grid_html.setup = lambda app: (app.add_html_theme("doxtr_grid", basic_theme_dir), {"version": "0.1.0"})[1]  # type: ignore[attr-defined]
+    grid_pdf = ModuleType("doxtr_pdf_layout_grid")
+    grid_pdf.setup = lambda app: {"version": "0.1.0"}  # type: ignore[attr-defined]
+    grid_epub = ModuleType("doxtr_epub_layout_grid")
+    grid_epub.setup = lambda app: (app.add_html_theme("doxtr_epub_grid", basic_theme_dir), {"version": "0.1.0"})[1]  # type: ignore[attr-defined]
+    grid_brand = ThemeSpec(
+        name="gridtest",
+        default_layout="grid",
+        light=ColorPalette(primary="#B83D00", page="#F7F9FC"),
+        dark=ColorPalette(primary="#FF8300", page="#060912"),
+    )
+    grid_brand_mod = ModuleType("doxtr_theme_gridtest")
+    grid_brand_mod.setup = lambda app: setup_brand_theme(app, "gridtest")  # type: ignore[attr-defined]
+    register_brand_theme(grid_brand)
+
+    for mod_name, mod_obj in {
+        "doxtr_html_layout_grid": grid_html,
+        "doxtr_pdf_layout_grid": grid_pdf,
+        "doxtr_epub_layout_grid": grid_epub,
+        "doxtr_theme_gridtest": grid_brand_mod,
+    }.items():
+        monkeypatch.setitem(sys.modules, mod_name, mod_obj)
+
+    try:
+        s_grid = tmp_path / "grid_ax"
+        s_grid.mkdir()
+        (s_grid / "conf.py").write_text("project = 'GridAx'\nextensions = ['doxtr_theme_gridtest']\n", encoding="utf-8")
+        (s_grid / "index.rst").write_text("GridAx\n======\n", encoding="utf-8")
+        app_grid = Sphinx(str(s_grid), str(s_grid), str(tmp_path / "out_g"), str(tmp_path / "dt_g"), buildername="html")
+        assert app_grid.config.html_theme == "doxtr_grid"
+        assert app_grid.config.epub_theme == "doxtr_epub_grid"
+        assert "doxtr_html_layout_grid" in app_grid.extensions
+        assert "doxtr_pdf_layout_grid" in app_grid.extensions
+        assert "doxtr_epub_layout_grid" in app_grid.extensions
+    finally:
+        _REGISTRY._brands.pop("gridtest", None)
