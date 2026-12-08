@@ -1,0 +1,113 @@
+name: Deploy Theme Showcase
+
+on:
+  push:
+    branches: [ main ]
+  release:
+    types: [ published ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: "!endsWith(github.repository, '-dev')"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@v1.3.1
+        with:
+          tool-cache: false
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          docker-images: false
+          swap-storage: true
+
+      - uses: actions/checkout@v4
+        with:
+          path: theme-src
+          lfs: true
+
+      - uses: actions/checkout@v4
+        with:
+          repository: doxtr/doxamples
+          ref: main
+          path: doxamples
+          lfs: true
+
+      - name: Pull container image
+        run: docker pull doxtr/reactor:0.1.14
+
+      - name: Build HTML, light/dark PDFs, and EPUB3 showcase via doxtr-cli
+        run: |
+          docker run --rm --init --ipc=host \
+            -e HOST_UID=$(id -u) \
+            -e HOST_GID=$(id -g) \
+            -e GITHUB_SHA=${{ github.sha }} \
+            -e GITHUB_REF_NAME=${{ github.ref_name }} \
+            -v ${{ github.workspace }}:/workspaces/docs \
+            -w /workspaces/docs/doxamples \
+            doxtr/reactor:0.1.14 \
+            bash -euo pipefail -c '
+              trap "chown -R \"${HOST_UID}:${HOST_GID}\" /workspaces/docs/doxamples/build 2>/dev/null || true" EXIT
+
+              pip install --upgrade \
+                "doxtr-d2>=0.5.3" \
+                "doxtr-xlink>=2.2.1" \
+                "doxtr-smart-table>=0.1.2" \
+                "doxtr-music>=0.2.3"
+              pip install --no-deps --force-reinstall /workspaces/docs/theme-src
+
+              export DOXTR_THEME_EXT="doxtr_theme_core,doxtr_html_layout_core,doxtr_pdf_layout_core,doxtr_epub_layout_core"
+              export DOXTR_HTML_THEME="doxtr_core"
+              export DOXTR_EPUB_THEME="doxtr_epub_core"
+              export DOXAMPLES_DOWNLOADS_ENABLED=1
+              export DOXAMPLES_THEME_NAME="doxtr-theme-core"
+              export DOXAMPLES_THEME_LABEL="Core"
+              export DOXAMPLES_REPO_URL="https://github.com/doxtr/doxtr-theme-core"
+              export DOXAMPLES_DRAFT_ENABLED=0
+
+              doxtr build --config doxtr-showcase.toml --clean --verify
+            '
+
+      - name: Upload built showcase artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: doxtr-theme-core-showcase
+          path: |
+            doxamples/build/html/
+            doxamples/build/latex/*.pdf
+            doxamples/build/epub/*.epub
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: doxamples/build/html
+
+  deploy:
+    needs: build
+    if: "!endsWith(github.repository, '-dev') && (github.ref == 'refs/heads/main' || github.event_name == 'release' || github.event_name == 'workflow_dispatch')"
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

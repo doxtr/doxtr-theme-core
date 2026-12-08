@@ -70,7 +70,10 @@ Or share a reusable `ThemeSpec` brand (such as `doxtr_theme_aubergine` or `doxtr
 
 ## Preview
 
-Rendered from [doxamples](https://github.com/doxtr/doxamples) with draft stamps enabled on PDF outputs.
+Rendered from [doxamples](https://github.com/doxtr/doxamples) with the Core HTML, PDF, and EPUB3 layouts.
+
+- **Live Browseable Showcase (HTML + Downloads):** https://doxtr.github.io/doxtr-theme-core/
+  - Direct Downloads: [PDF Light](https://doxtr.github.io/doxtr-theme-core/_static/downloads/doxamples-light.pdf) · [PDF Dark](https://doxtr.github.io/doxtr-theme-core/_static/downloads/doxamples-dark.pdf) · [EPUB3 Adaptive](https://doxtr.github.io/doxtr-theme-core/_static/downloads/doxamples.epub) · [EPUB3 Light](https://doxtr.github.io/doxtr-theme-core/_static/downloads/doxamples-light.epub) · [EPUB3 Dark](https://doxtr.github.io/doxtr-theme-core/_static/downloads/doxamples-dark.epub)
 
 | Light Mode | Dark Mode |
 | --- | --- |
