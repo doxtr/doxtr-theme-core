@@ -45,7 +45,7 @@ jobs:
           lfs: true
 
       - name: Pull container image
-        run: docker pull doxtr/reactor:0.1.14
+        run: docker pull doxtr/reactor:0.1.16
 
       - name: Build HTML, light/dark PDFs, and EPUB3 showcase via doxtr-cli
         run: |
@@ -56,7 +56,7 @@ jobs:
             -e GITHUB_REF_NAME=${{ github.ref_name }} \
             -v ${{ github.workspace }}:/workspaces/docs \
             -w /workspaces/docs/doxamples \
-            doxtr/reactor:0.1.15 \
+            doxtr/reactor:0.1.16 \
             bash -euo pipefail -c '
               trap "chown -R \"${HOST_UID}:${HOST_GID}\" /workspaces/docs/doxamples/build 2>/dev/null || true" EXIT
 
