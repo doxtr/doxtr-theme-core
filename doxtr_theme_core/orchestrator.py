@@ -40,6 +40,9 @@ _REGISTRY.register_layout("epub", "atlas", "doxtr_epub_layout_atlas", html_theme
 _REGISTRY.register_layout("html", "grid", "doxtr_html_layout_grid", html_theme_name="doxtr_grid", priority=50)
 _REGISTRY.register_layout("pdf", "grid", "doxtr_pdf_layout_grid", priority=50)
 _REGISTRY.register_layout("epub", "grid", "doxtr_epub_layout_grid", html_theme_name="doxtr_epub_grid", priority=50)
+_REGISTRY.register_layout("html", "lcars", "doxtr_html_layout_lcars", html_theme_name="doxtr_lcars", priority=50)
+_REGISTRY.register_layout("pdf", "lcars", "doxtr_pdf_layout_lcars", priority=50)
+_REGISTRY.register_layout("epub", "lcars", "doxtr_epub_layout_lcars", html_theme_name="doxtr_epub_lcars", priority=50)
 
 # Per-config brand requested via setup_brand_theme() during conf.py extension loading.
 _CONFIG_BRANDS: weakref.WeakKeyDictionary[Any, str] = weakref.WeakKeyDictionary()
@@ -378,6 +381,9 @@ _HTML_THEME_EXTENSION_MAP: dict[str, str] = {
     "doxtr_grid": "doxtr_html_layout_grid",
     "doxtr_html_layout_grid": "doxtr_html_layout_grid",
     "grid": "doxtr_html_layout_grid",
+    "doxtr_lcars": "doxtr_html_layout_lcars",
+    "doxtr_html_layout_lcars": "doxtr_html_layout_lcars",
+    "lcars": "doxtr_html_layout_lcars",
 }
 _EPUB_THEME_EXTENSION_MAP: dict[str, str] = {
     "doxtr_epub_core": "doxtr_epub_layout_core",
@@ -386,6 +392,8 @@ _EPUB_THEME_EXTENSION_MAP: dict[str, str] = {
     "doxtr_epub_layout_atlas": "doxtr_epub_layout_atlas",
     "doxtr_epub_grid": "doxtr_epub_layout_grid",
     "doxtr_epub_layout_grid": "doxtr_epub_layout_grid",
+    "doxtr_epub_lcars": "doxtr_epub_layout_lcars",
+    "doxtr_epub_layout_lcars": "doxtr_epub_layout_lcars",
 }
 
 
