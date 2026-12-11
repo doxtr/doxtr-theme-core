@@ -110,6 +110,7 @@ from .orchestrator import (
     activate_brand_theme,
     apply_brand_to_config,
     autoload_configured_layouts,
+    autoload_image_theming_sidecar,
     get_active_theme,
     get_brand_theme,
     get_layout,
@@ -123,6 +124,21 @@ from .orchestrator import (
     resolve_theme_palettes,
     setup_brand_theme,
 )
+from .image_theme import (
+    ImageThemeContext,
+    adapt_fill_and_text_for_mode,
+    adapt_series_colors,
+    derive_image_theme_context,
+    find_dark_source_sibling,
+    get_native_image_pairs,
+    mark_image_native_handled,
+    normalize_hex_color,
+    register_native_image_pair,
+    resolve_active_image_theme_context,
+    resolve_image_reference_backgrounds,
+    resolve_image_theme_contexts,
+    should_emit_dual_theme_images,
+)
 from .spec import (
     DEFAULT_CORE_THEME_SPEC,
     BrandConfig,
@@ -134,7 +150,7 @@ from .spec import (
     ThemeSpec,
 )
 
-__version__ = "0.8.1"
+__version__ = "0.9.0"
 
 __all__ = [
     "__version__",
@@ -186,6 +202,20 @@ __all__ = [
     "get_dark_mode_context",
     "mark_image_dark_ready",
     "sync_color_scheme",
+    "ImageThemeContext",
+    "normalize_hex_color",
+    "resolve_image_reference_backgrounds",
+    "derive_image_theme_context",
+    "resolve_image_theme_contexts",
+    "resolve_active_image_theme_context",
+    "adapt_fill_and_text_for_mode",
+    "adapt_series_colors",
+    "should_emit_dual_theme_images",
+    "register_native_image_pair",
+    "mark_image_native_handled",
+    "get_native_image_pairs",
+    "find_dark_source_sibling",
+    "autoload_image_theming_sidecar",
     "register_dark_swap_directive",
     "swap_dark_sources",
     "swap_dark_includes",
@@ -302,10 +332,17 @@ def setup(app: Any) -> dict[str, Any]:
     add_config_value_if_missing(app, "doxtr_confluence_plugins", {}, "env")
     add_config_value_if_missing(app, "doxtr_confluence_detect_plugins", True, "env")
     add_config_value_if_missing(app, "doxtr_confluence_svg", "auto", "env", types=(str, bool))
+    add_config_value_if_missing(app, "doxtr_image_transparent", True, "env")
+    add_config_value_if_missing(app, "doxtr_image_reference_bg", None, "env")
+    add_config_value_if_missing(app, "doxtr_image_reference_bg_dark", None, "env")
+    add_config_value_if_missing(app, "doxtr_image_theme_mode", "respect", "env")
+    add_config_value_if_missing(app, "doxtr_external_image_theming", True, "env")
+    add_config_value_if_missing(app, "doxtr_external_image_theming_exclude", [], "env")
 
     app.connect("config-inited", apply_brand_to_config, priority=800)
     app.connect("builder-inited", _ensure_brand_applied, priority=50)
     autoload_configured_layouts(app)
+    autoload_image_theming_sidecar(app)
 
     return {
         "version": __version__,

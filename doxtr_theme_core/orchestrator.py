@@ -595,6 +595,53 @@ def autoload_configured_layouts(app: Any) -> None:
     )
 
 
+def autoload_image_theming_sidecar(app: Any) -> list[str]:
+    """Auto-load installed ``doxtr.image_theming`` sidecar extensions unless disabled."""
+    cfg = getattr(app, "config", None)
+    raw_cfg = getattr(cfg, "_raw_config", None) or {}
+    overrides = getattr(cfg, "_overrides", None) or {}
+    if "doxtr_external_image_theming" in overrides:
+        enabled_raw = overrides["doxtr_external_image_theming"]
+    elif "doxtr_external_image_theming" in raw_cfg:
+        enabled_raw = raw_cfg["doxtr_external_image_theming"]
+    else:
+        enabled_raw = getattr(cfg, "doxtr_external_image_theming", True)
+
+    from .colors import to_bool
+
+    if not to_bool(enabled_raw, default=True):
+        return []
+
+    candidates: list[str] = []
+    try:
+        eps = importlib_metadata.entry_points(group="doxtr.image_theming")
+        for ep in eps:
+            mod_name = ep.value.split(":", 1)[0].strip()
+            if mod_name and mod_name not in candidates:
+                candidates.append(mod_name)
+    except Exception as exc:
+        logger.warning("[Doxtr Theme Core] Could not query 'doxtr.image_theming' entry points: %s", exc)
+
+    if not candidates and _module_available("doxtr_image_theme"):
+        candidates.append("doxtr_image_theme")
+
+    loaded: list[str] = []
+    loaded_exts = getattr(app, "extensions", {}) or {}
+    for mod_name in candidates:
+        if mod_name in loaded_exts:
+            continue
+        try:
+            app.setup_extension(mod_name)
+            loaded.append(mod_name)
+        except Exception as exc:
+            logger.warning(
+                "[Doxtr Theme Core] Could not load image-theming sidecar '%s': %s",
+                mod_name,
+                exc,
+            )
+    return loaded
+
+
 def setup_brand_theme(app: Any, brand_name: str) -> dict[str, Any]:
     """Orchestrate loading shared core + brand/user HTML, PDF & EPUB layouts cleanly."""
     active_setups = _get_app_set(app, "_doxtr_active_brand_setups")
